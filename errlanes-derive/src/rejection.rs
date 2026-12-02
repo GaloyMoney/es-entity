@@ -103,27 +103,44 @@ fn creusot_model(code_ident: &Ident) -> TokenStream {
     }
 }
 
-/// Marks each generated `const` and `impl` in `tokens` as `#[trusted]` for
-/// Creusot, when the type opted in with `#[rejection(creusot)]`. These are the
-/// items Creusot cannot translate (the code catalogue, `Display`, `Error`) and
-/// none of them carries a contract, so nothing is assumed about them. Scoping
-/// the trust here keeps the module that holds the type untrusted, so the
-/// contracts on the generated conversions are proved.
-pub(crate) fn creusot_trusted(creusot: bool, tokens: TokenStream) -> syn::Result<TokenStream> {
+/// Marks each generated `const`, and each function and constant of each
+/// generated `impl`, in `tokens` as `#[trusted]` for Creusot, when the type
+/// opted in with `#[rejection(creusot)]`. These are the items Creusot cannot
+/// translate (the code catalogue, `Display`, `Error`) and none of them carries
+/// a contract, so nothing is assumed about them. Scoping the trust here keeps
+/// the module that holds the type untrusted, so the contracts on the generated
+/// conversions are proved.
+///
+/// A trusted contract would be assumed instead of proved, so an item that
+/// carries one is an error here rather than being marked.
+fn creusot_trusted(creusot: bool, tokens: TokenStream) -> syn::Result<TokenStream> {
     if !creusot {
         return Ok(tokens);
     }
     let mut file: syn::File = syn::parse2(tokens)?;
     let trusted: syn::Attribute =
         syn::parse_quote!(#[cfg_attr(creusot, ::creusot_std::macros::trusted)]);
+    let trust = |attrs: &mut Vec<syn::Attribute>| -> syn::Result<()> {
+        if let Some(contract) = attrs.iter().find(|attr| {
+            let text = quote!(#attr).to_string();
+            text.contains("ensures") || text.contains("requires")
+        }) {
+            return Err(syn::Error::new_spanned(
+                contract,
+                "errlanes: a generated item with a Creusot contract must not be `#[trusted]`",
+            ));
+        }
+        attrs.push(trusted.clone());
+        Ok(())
+    };
     for item in &mut file.items {
         match item {
-            syn::Item::Const(item) => item.attrs.push(trusted.clone()),
+            syn::Item::Const(item) => trust(&mut item.attrs)?,
             syn::Item::Impl(item) => {
                 for member in &mut item.items {
                     match member {
-                        syn::ImplItem::Fn(member) => member.attrs.push(trusted.clone()),
-                        syn::ImplItem::Const(member) => member.attrs.push(trusted.clone()),
+                        syn::ImplItem::Fn(member) => trust(&mut member.attrs)?,
+                        syn::ImplItem::Const(member) => trust(&mut member.attrs)?,
                         _ => {}
                     }
                 }

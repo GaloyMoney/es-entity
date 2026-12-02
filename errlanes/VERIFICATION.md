@@ -38,6 +38,13 @@ Creusot proves a contract against the function body unless the item is marked
 is assumed:** every item that carries one is proved, and every `#[trusted]`
 item carries none.
 
+`errlanes/tests/creusot_trust.rs` keeps it that way. It runs in the ordinary
+test suite and fails if a `#[trusted]` item carries an `ensures` or `requires`,
+or if a `#[trusted]` module contains one. The derive applies the same rule to
+the code it generates. If Creusot cannot prove a contract, the choice is to
+change the code or the contract until it can, or to drop the contract; marking
+it trusted is not available.
+
 | Module | Status |
 |---|---|
 | `carrier` | Proved: every `IntoLanes` impl, `?` into `Fault` and `Fail` (including the shared bodies `fail_absorb` and `fail_into_fault`), and all 19 profile-widening conversions for both carriers. The formatting and recording helpers on `LaneRef` are trusted and carry no contract. |

@@ -10,7 +10,8 @@
 // Creusot (https://github.com/creusot-rs/creusot) contracts. `cfg(creusot)` is
 // set only by `cargo creusot`; in a normal build every `cfg_attr(creusot, ..)`
 // below vanishes and `creusot-std` is not a dependency. A module marked
-// `trusted` is skipped by the verifier: its contracts are assumed, not proved.
+// `trusted` is skipped by the verifier, so it must not hold a contract: one
+// would be assumed, not proved. `tests/creusot_trust.rs` enforces that.
 // See `errlanes/VERIFICATION.md`.
 #[cfg(creusot)]
 use creusot_std::macros::trusted;
