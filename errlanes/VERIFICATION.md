@@ -55,9 +55,16 @@ macro on a module makes a `#[macro_export]` macro inside it unreachable through
 ## Running it
 
 ```sh
-nix develop .#creusot -c cargo creusot            # prove, updating why3find.proofs/
-nix develop .#creusot -c cargo creusot --replay   # check the committed proofs only
+make creusot-prove    # search for proofs, updating why3find.proofs/
+make creusot-replay   # check the committed proofs only
 ```
+
+Both enter the `creusot` dev shell and run `cargo creusot`. `creusot-prove`
+passes a short time budget (200 ms) so that the prover splits a large goal into
+small ones instead of recording one slow proof. That matters for replay: a
+recorded proof is replayed with a time limit derived from its own time and
+from `time` in `why3find.json`, and a proof recorded near its limit fails on a
+slower machine. `time` is 10 s, which gives every proof at least 2.5 s.
 
 `cargo creusot` works on the packages listed under
 `[workspace.metadata.creusot] default-members` in the root `Cargo.toml`:
@@ -88,8 +95,8 @@ copy). Restore it with `git checkout Cargo.lock` before committing.
 committed proofs, so CI fails if a change breaks a contract or leaves a
 certificate out of date. The check builds from the vendored lockfile with no
 network access and writes only inside its build directory. After changing a
-contract, or code a contract is proved against, run `cargo creusot` and commit
-the updated `why3find.proofs/`.
+contract, or code a contract is proved against, run `make creusot-prove` and
+commit the updated `why3find.proofs/`.
 
 ## Using the contracts from another crate
 

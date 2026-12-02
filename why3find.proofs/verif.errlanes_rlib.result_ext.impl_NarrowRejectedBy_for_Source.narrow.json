@@ -4,9 +4,9 @@
     "Coma": {
       "vc_invariant_from_rejection_R": {
         "prover": "alt-ergo",
-        "time": 0.004
+        "time": 0.005
       },
-      "vc_narrow_Source": { "prover": "alt-ergo", "time": 0.005 }
+      "vc_narrow_Source": { "prover": "alt-ergo", "time": 0.004 }
     }
   }
 }

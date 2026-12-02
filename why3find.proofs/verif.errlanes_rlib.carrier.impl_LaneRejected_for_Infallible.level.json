@@ -2,7 +2,7 @@
   "profile": [],
   "proofs": {
     "Coma": {
-      "vc_level_Infallible": { "prover": "alt-ergo", "time": 0.005 }
+      "vc_level_Infallible": { "prover": "alt-ergo", "time": 0.004 }
     }
   }
 }

@@ -2,8 +2,8 @@
   "profile": [],
   "proofs": {
     "Coma": {
-      "refines": { "prover": "alt-ergo", "time": 0.005 },
-      "vc_own_fail_E": { "prover": "alt-ergo", "time": 0.006 }
+      "refines": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_own_fail_E": { "prover": "alt-ergo", "time": 0.005 }
     }
   }
 }

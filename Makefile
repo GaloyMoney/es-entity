@@ -3,7 +3,7 @@ NIX_DEPS_DIR := .nix-deps
 # Seconds each fuzz target runs in `make fuzz`.
 FUZZ_TIME := 60
 
-.PHONY: start-deps clean-deps setup-db reset-deps sqlx-prepare check-code test-book test-chapter serve-book fuzz
+.PHONY: start-deps clean-deps setup-db reset-deps sqlx-prepare check-code test-book test-chapter serve-book fuzz creusot-prove creusot-replay
 
 start-deps:
 	@mkdir -p $(NIX_DEPS_DIR)
@@ -51,3 +51,17 @@ fuzz:
 
 sqlx-prepare:
 	cargo sqlx prepare --workspace -- --all-targets
+
+# Creusot proofs of the errlanes contracts (errlanes/VERIFICATION.md).
+# `creusot-prove` searches for proofs and rewrites why3find.proofs/. Its short
+# time budget makes the prover split large goals into small ones, which replay
+# reliably on other machines. `creusot-replay` checks the committed proofs and
+# is what the `errlanes-creusot` flake check runs.
+CREUSOT_PROVE_ARGS := --why3find-arg=--fast --why3find-arg=50ms \
+	--why3find-arg=--time --why3find-arg=200ms
+
+creusot-prove:
+	nix develop .#creusot -c cargo creusot $(CREUSOT_PROVE_ARGS)
+
+creusot-replay:
+	nix develop .#creusot -c cargo creusot --replay

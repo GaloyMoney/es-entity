@@ -3,7 +3,7 @@
   "proofs": {
     "Coma": {
       "refines": { "prover": "alt-ergo", "time": 0.005 },
-      "vc_from_W": { "prover": "alt-ergo", "time": 0.005 }
+      "vc_from_W": { "prover": "alt-ergo", "time": 0.004 }
     }
   }
 }

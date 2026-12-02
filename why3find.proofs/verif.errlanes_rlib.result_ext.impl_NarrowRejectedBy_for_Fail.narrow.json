@@ -3,7 +3,7 @@
   "proofs": {
     "Coma": {
       "vc_narrow_Fail": { "prover": "alt-ergo", "time": 0.015 },
-      "vc_narrow_rejected_D": { "prover": "alt-ergo", "time": 0.007 }
+      "vc_narrow_rejected_D": { "prover": "alt-ergo", "time": 0.006 }
     }
   }
 }

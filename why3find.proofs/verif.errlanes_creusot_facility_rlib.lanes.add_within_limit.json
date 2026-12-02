@@ -2,11 +2,11 @@
   "profile": [],
   "proofs": {
     "Coma": {
-      "vc_add_within_limit": { "prover": "alt-ergo", "time": 0.059 },
-      "vc_checked_add": { "prover": "alt-ergo", "time": 0.005 },
-      "vc_classify_MoneyRejection": { "prover": "alt-ergo", "time": 0.006 },
-      "vc_into_lanes_MoneyRejection": { "prover": "alt-ergo", "time": 0.011 },
-      "vc_lift_LimitRejection": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_add_within_limit": { "prover": "alt-ergo", "time": 0.063 },
+      "vc_checked_add": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_classify_MoneyRejection": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_into_lanes_MoneyRejection": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_lift_LimitRejection": { "prover": "alt-ergo", "time": 0.009 },
       "vc_lift_Result_Money_MoneyRejection": {
         "prover": "alt-ergo",
         "time": 0.008

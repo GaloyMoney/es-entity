@@ -2,9 +2,9 @@
   "profile": [],
   "proofs": {
     "Coma": {
-      "refines": { "prover": "alt-ergo", "time": 0.009 },
-      "vc_into_lanes_E": { "prover": "alt-ergo", "time": 0.007 },
-      "vc_lift_P": { "prover": "alt-ergo", "time": 0.007 }
+      "refines": { "prover": "alt-ergo", "time": 0.011 },
+      "vc_into_lanes_E": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_lift_P": { "prover": "alt-ergo", "time": 0.008 }
     }
   }
 }

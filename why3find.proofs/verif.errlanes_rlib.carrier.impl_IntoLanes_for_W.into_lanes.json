@@ -2,7 +2,7 @@
   "profile": [],
   "proofs": {
     "Coma": {
-      "vc_classify_W": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_classify_W": { "prover": "alt-ergo", "time": 0.005 },
       "vc_into_lanes_W": { "prover": "alt-ergo", "time": 0.005 }
     }
   }
