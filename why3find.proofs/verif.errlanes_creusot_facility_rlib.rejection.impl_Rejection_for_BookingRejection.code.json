@@ -1,0 +1,16 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_code_BookingRejection": { "prover": "alt-ergo", "time": 0.026 },
+      "vc_code_FacilityRejection": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_elim_Facility": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_OverLimit": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_field_code_MoneyRejection": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_field_code_MoneyRejection'0": {
+        "prover": "alt-ergo",
+        "time": 0.008
+      }
+    }
+  }
+}

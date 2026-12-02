@@ -1,0 +1,25 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_booking_code": { "prover": "alt-ergo", "time": 0.017 },
+      "vc_code_BookingRejection": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_code_FacilityRejection": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_field_code_MoneyRejection": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_field_code_MoneyRejection'0": {
+        "prover": "alt-ergo",
+        "time": 0.011
+      },
+      "vc_field_level_MoneyRejection": {
+        "prover": "alt-ergo",
+        "time": 0.008
+      },
+      "vc_field_level_MoneyRejection'0": {
+        "prover": "alt-ergo",
+        "time": 0.008
+      },
+      "vc_level_BookingRejection": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_level_FacilityRejection": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}

@@ -105,13 +105,20 @@ fn creusot_model(code_ident: &Ident) -> TokenStream {
     }
 }
 
+/// The generated functions Creusot verifies: `Rejection::code` and `level`,
+/// `RejectionMetadata::field_code` and `field_level`, and the code's
+/// conversion to `&'static str`. The first four carry a generated contract;
+/// the conversion carries none, because Creusot does not accept a string
+/// literal in a specification.
+const VERIFIED_FNS: &[&str] = &["code", "level", "field_code", "field_level", "from"];
+
 /// Marks each generated `const`, and each function and constant of each
 /// generated `impl`, in `tokens` as `#[trusted]` for Creusot, when the type
-/// opted in with `#[rejection(creusot)]`. These are the items Creusot cannot
-/// translate (the code catalogue, `Display`, `Error`) and none of them carries
-/// a contract, so nothing is assumed about them. Scoping the trust here keeps
-/// the module that holds the type untrusted, so the contracts on the generated
-/// conversions are proved.
+/// opted in with `#[rejection(creusot)]`. The functions in [`VERIFIED_FNS`]
+/// are left alone. The rest are the items Creusot cannot translate (the code
+/// catalogue, `Display`, `Error`) and none of them carries a contract, so
+/// nothing is assumed about them. Scoping the trust here keeps the module
+/// that holds the type untrusted, so the generated contracts are proved.
 ///
 /// A trusted contract would be assumed instead of proved, so an item that
 /// carries one is an error here rather than being marked.
@@ -141,6 +148,8 @@ fn creusot_trusted(creusot: bool, tokens: TokenStream) -> syn::Result<TokenStrea
             syn::Item::Impl(item) => {
                 for member in &mut item.items {
                     match member {
+                        syn::ImplItem::Fn(member)
+                            if VERIFIED_FNS.contains(&member.sig.ident.to_string().as_str()) => {}
                         syn::ImplItem::Fn(member) => trust(&mut member.attrs)?,
                         syn::ImplItem::Const(member) => trust(&mut member.attrs)?,
                         _ => {}
@@ -151,6 +160,30 @@ fn creusot_trusted(creusot: bool, tokens: TokenStream) -> syn::Result<TokenStrea
         }
     }
     Ok(quote! { #file })
+}
+
+/// The Creusot postcondition of a `code` that forwards to `source_fn(arg)` and
+/// wraps what it returns in `wrap`: the result is `wrap(c)` for some `c` that
+/// `source_fn`'s own postcondition allows. `FnExt` is named by path because
+/// the consumer's module need not import it.
+fn forwarded_code_spec(
+    source_fn: &TokenStream,
+    arg: &TokenStream,
+    source_code: &TokenStream,
+    wrap: &TokenStream,
+) -> TokenStream {
+    quote! {
+        exists<c: #source_code>
+            ::creusot_std::std::ops::FnExt::postcondition(#source_fn, (#arg,), c)
+            && result == #wrap(c)
+    }
+}
+
+/// The Creusot postcondition of a `level` that returns `source_fn(arg)`.
+fn forwarded_level_spec(source_fn: &TokenStream, arg: &TokenStream) -> TokenStream {
+    quote! {
+        ::creusot_std::std::ops::FnExt::postcondition(#source_fn, (#arg,), result)
+    }
 }
 
 impl RejectionInput {
@@ -356,6 +389,20 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                 #code_derives
                 pub enum #code_ident { #ident }
             });
+            let (code_contract, level_contract) = if input.creusot {
+                (
+                    quote! {
+                        #[cfg_attr(creusot, ::creusot_std::macros::ensures(
+                            result == #code_ident::#ident
+                        ))]
+                    },
+                    quote! {
+                        #[cfg_attr(creusot, ::creusot_std::macros::ensures(result == #level))]
+                    },
+                )
+            } else {
+                (TokenStream::new(), TokenStream::new())
+            };
             let mut untranslated = quote! {
                 impl #code_ident {
                     pub const ALL: &'static [&'static str] = &[#code];
@@ -385,10 +432,12 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                 impl errlanes::Rejection for #ident {
                     type Code = #code_ident;
 
+                    #code_contract
                     fn code(&self) -> #code_ident {
                         #code_ident::#ident
                     }
 
+                    #level_contract
                     fn level(&self) -> errlanes::Level {
                         #level
                     }
@@ -480,6 +529,8 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
     let mut into_str_arms = Vec::new();
     let mut code_match_arms = Vec::new();
     let mut level_match_arms = Vec::new();
+    let mut code_spec_arms = Vec::new();
+    let mut level_spec_arms = Vec::new();
     let mut code_parts = Vec::new();
     let mut from_impls = TokenStream::new();
     let mut display_units = Vec::new();
@@ -661,7 +712,13 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
             ))
             .with_span(&v.ident)
         };
-        let (code, level, variant_codes) = if let (true, Some(shared)) = (takes_shared, &shared) {
+        // `code_spec` / `level_spec` restate `code` / `level` as a Creusot
+        // postcondition over `result`. A leaf names its value. A forwarding
+        // arm says the result is whatever the source's function returns, in
+        // terms of that function's own postcondition.
+        let (code, level, variant_codes, code_spec, level_spec) = if let (true, Some(shared)) =
+            (takes_shared, &shared)
+        {
             if v.description.is_some() {
                 return Err(darling::Error::custom(
                     "one code, one description: this variant takes the enum's shared `code`, \
@@ -677,14 +734,17 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
             }
             let shared_code = &shared.code;
             let description = &shared.description;
+            let level = if v.level.is_some() {
+                v.level_expr()
+            } else {
+                shared.level.clone()
+            };
             (
                 quote!(#code_ident::#ident),
-                if v.level.is_some() {
-                    v.level_expr()
-                } else {
-                    shared.level.clone()
-                },
+                level.clone(),
                 quote!(&[errlanes::CodeInfo { code: #shared_code, description: #description }]),
+                quote!(result == #code_ident::#ident),
+                quote!(result == #level),
             )
         } else if let Some(mut source) = code_and_level_from {
             if v.description.is_some() {
@@ -699,6 +759,16 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                 quote!(#code_ident::#variant_ident(<#source as errlanes::RejectionMetadata<#source_id>>::field_code((#(#fields,)*)))),
                 quote!(<#source as errlanes::RejectionMetadata<#source_id>>::field_level((#(#fields,)*))),
                 quote!(<#source as errlanes::RejectionMetadata<#source_id>>::CODES),
+                forwarded_code_spec(
+                    &quote!(<#source as errlanes::RejectionMetadata<#source_id>>::field_code),
+                    &quote!((#(#fields,)*)),
+                    &quote!(<#source as errlanes::Rejection>::Code),
+                    &quote!(#code_ident::#variant_ident),
+                ),
+                forwarded_level_spec(
+                    &quote!(<#source as errlanes::RejectionMetadata<#source_id>>::field_level),
+                    &quote!((#(#fields,)*)),
+                ),
             )
         } else if let Some(source) = &whole_value_source {
             if v.description.is_some() {
@@ -717,6 +787,16 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                 quote!(#code_ident::#variant_ident(<#source as errlanes::Rejection>::code(#inner))),
                 quote!(<#source as errlanes::Rejection>::level(#inner)),
                 quote!(<<#source as errlanes::Rejection>::Code as errlanes::RejectionCode>::CODES),
+                forwarded_code_spec(
+                    &quote!(<#source as errlanes::Rejection>::code),
+                    &quote!(#inner),
+                    &quote!(<#source as errlanes::Rejection>::Code),
+                    &quote!(#code_ident::#variant_ident),
+                ),
+                forwarded_level_spec(
+                    &quote!(<#source as errlanes::Rejection>::level),
+                    &quote!(#inner),
+                ),
             )
         } else if let Some(inner_ty) = v.delegate_ty() {
             if v.description.is_some() {
@@ -729,18 +809,49 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                 quote!(#code_ident::#variant_ident(<#inner_ty as errlanes::Rejection>::code(#inner))),
                 quote!(<#inner_ty as errlanes::Rejection>::level(#inner)),
                 quote!(<<#inner_ty as errlanes::Rejection>::Code as errlanes::RejectionCode>::CODES),
+                forwarded_code_spec(
+                    &quote!(<#inner_ty as errlanes::Rejection>::code),
+                    &quote!(#inner),
+                    &quote!(<#inner_ty as errlanes::Rejection>::Code),
+                    &quote!(#code_ident::#variant_ident),
+                ),
+                forwarded_level_spec(
+                    &quote!(<#inner_ty as errlanes::Rejection>::level),
+                    &quote!(#inner),
+                ),
             )
         } else {
             code_variants.push(quote!(#variant_ident));
             let leaf = v.leaf_code(&input.code_prefix);
             into_str_arms.push(quote!(#code_ident::#variant_ident => #leaf));
             let description = description_tokens(&leaf_description(&v.description, &raw.attrs));
+            let level = v.level_expr();
             (
                 quote!(#code_ident::#variant_ident),
-                v.level_expr(),
+                level.clone(),
                 quote!(&[errlanes::CodeInfo { code: #leaf, description: #description }]),
+                quote!(result == #code_ident::#variant_ident),
+                quote!(result == #level),
             )
         };
+        let (field_code_contract, field_level_contract) = if input.creusot {
+            (
+                quote! {
+                    #[cfg_attr(creusot, ::creusot_std::macros::ensures(
+                        match fields { (#(#fields,)*) => #code_spec }
+                    ))]
+                },
+                quote! {
+                    #[cfg_attr(creusot, ::creusot_std::macros::ensures(
+                        match fields { (#(#fields,)*) => #level_spec }
+                    ))]
+                },
+            )
+        } else {
+            (TokenStream::new(), TokenStream::new())
+        };
+        code_spec_arms.push(quote!(#pat => #code_spec));
+        level_spec_arms.push(quote!(#pat => #level_spec));
         let part = quote!(<#ident as errlanes::RejectionMetadata<#id>>::CODES);
         code_parts.push(part);
         code_match_arms.push(quote!(#pat => #code));
@@ -749,11 +860,13 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
             impl errlanes::RejectionMetadata<#id> for #ident {
                 type Fields<'a> = (#(&'a #types,)*);
                 const CODES: &'static [errlanes::CodeInfo] = #variant_codes;
+                #field_code_contract
                 #[allow(unused_variables, unused_assignments)]
                 fn field_code(fields: <Self as errlanes::RejectionMetadata<#id>>::Fields<'_>) -> #code_ident {
                     let (#(#fields,)*) = fields;
                     #code
                 }
+                #field_level_contract
                 #[allow(unused_variables, unused_assignments)]
                 fn field_level(fields: <Self as errlanes::RejectionMetadata<#id>>::Fields<'_>) -> errlanes::Level {
                     let (#(#fields,)*) = fields;
@@ -778,6 +891,23 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
         creusot_model(&code_ident)
     } else {
         TokenStream::new()
+    };
+    // A rejection without variants has nothing to state.
+    let (code_contract, level_contract) = if input.creusot && !code_spec_arms.is_empty() {
+        (
+            quote! {
+                #[cfg_attr(creusot, ::creusot_std::macros::ensures(
+                    match #scrutinee { #(#code_spec_arms),* }
+                ))]
+            },
+            quote! {
+                #[cfg_attr(creusot, ::creusot_std::macros::ensures(
+                    match #scrutinee { #(#level_spec_arms),* }
+                ))]
+            },
+        )
+    } else {
+        (TokenStream::new(), TokenStream::new())
     };
     let code_derives = code_derives(input.creusot);
     let mut tokens = quote! {
@@ -822,6 +952,7 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
         impl errlanes::Rejection for #ident {
             type Code = #code_ident;
 
+            #code_contract
             #[allow(unused_variables, unused_assignments)]
             fn code(&self) -> #code_ident {
                 match #scrutinee {
@@ -829,6 +960,7 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                 }
             }
 
+            #level_contract
             #[allow(unused_variables, unused_assignments)]
             fn level(&self) -> errlanes::Level {
                 match #scrutinee {

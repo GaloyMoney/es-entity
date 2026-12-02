@@ -1,0 +1,29 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_code_FacilityRejection": { "prover": "alt-ergo", "time": 0.011 },
+      "vc_elim_Err": { "prover": "alt-ergo", "time": 0.01 },
+      "vc_field_code_MoneyRejection": { "prover": "alt-ergo", "time": 0.01 },
+      "vc_field_code_MoneyRejection'0": {
+        "prover": "alt-ergo",
+        "time": 0.008
+      },
+      "vc_total_due": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_total_due_code": {
+        "tactic": "split_vc",
+        "children": [
+          {
+            "tactic": "split_vc",
+            "children": [
+              { "prover": "alt-ergo", "time": 0.012 },
+              { "prover": "alt-ergo", "time": 0.018 }
+            ]
+          },
+          { "prover": "alt-ergo", "time": 0.047 },
+          { "prover": "alt-ergo", "time": 0.015 }
+        ]
+      }
+    }
+  }
+}

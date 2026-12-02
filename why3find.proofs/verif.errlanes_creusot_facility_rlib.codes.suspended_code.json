@@ -1,0 +1,10 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_code_Suspended": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_level_Suspended": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_suspended_code": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}

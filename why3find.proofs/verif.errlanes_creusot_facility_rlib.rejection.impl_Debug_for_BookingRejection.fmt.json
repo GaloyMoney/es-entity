@@ -1,0 +1,15 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_debug_struct_field1_finish": {
+        "prover": "alt-ergo",
+        "time": 0.008
+      },
+      "vc_debug_tuple_field1_finish": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_Facility": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_OverLimit": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_fmt_BookingRejection": { "prover": "alt-ergo", "time": 0.012 }
+    }
+  }
+}

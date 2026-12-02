@@ -14,6 +14,9 @@ pub use rejection::*;
 mod lanes;
 pub use lanes::*;
 
+mod codes;
+pub use codes::*;
+
 #[cfg_attr(creusot, creusot_std::macros::trusted)]
 pub mod service;
 

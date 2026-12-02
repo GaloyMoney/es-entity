@@ -34,9 +34,16 @@ Examples of what is stated:
 ## Proved and assumed
 
 Creusot proves a contract against the function body unless the item is marked
-`#[trusted]`, in which case the contract is assumed. **No contract in errlanes
-is assumed:** every item that carries one is proved, and every `#[trusted]`
-item carries none.
+`#[trusted]`, in which case the contract is assumed. **No contract written in
+errlanes is assumed:** every item that carries one is proved, and every
+`#[trusted]` item carries none.
+
+One assumption remains that is not written in errlanes. Creusot's own
+specification of `PartialEq` and `Ord` puts a contract on every implementation
+of those traits, and the std-derived implementations for `Level`, `CodeInfo`,
+`Lane`, `TransientKind` and `FatalKind` sit in trusted modules. Creusot
+therefore assumes that their `eq` and `cmp` agree with the logical models in
+`creusot_models.rs` and does not check it.
 
 `errlanes/tests/creusot_trust.rs` keeps it that way. It runs in the ordinary
 test suite and fails if a `#[trusted]` item carries an `ensures` or `requires`,
@@ -51,7 +58,7 @@ it trusted is not available.
 | `classify` | Proved. |
 | `result_ext` | Proved: the `narrow_rejected` and `narrow_denied` engines, `own_fault`, `own_fail`, and the `ResultExt` methods `narrow_rejected`, `narrow_transient`, `narrow_denied`, `rejected`, `narrow_rejected_with`, `map_rejected`, `into_fault`, `into_fail` and `classify`. Their bodies are a `match` rather than `Result::map_err`, for which Creusot has no specification. `map_rejected` and `narrow_rejected_with` require the precondition of the caller's closure. `ResultExt::lift` is proved too. `record` is trusted and carries no contract. |
 | `fail` | Proved: the `Lift` blanket, `Fail::lift`, `lift_with`, `map_rejected`, `rejected`, `narrow_transient`, `narrow_denied`, `narrow_rejected` and `into_fault`, for `Fail` and `Fault`. `map_rejected` and `lift_with` require the precondition of the caller's closure. The two `Display::fmt` methods are trusted and carry no contract. |
-| `catalogue`, `lane`, `dynamic`, `profile`, `reshape`, `record`, `sqlx`, `serde_json`, `reqwest` | Trusted, with no contracts, so nothing is assumed about them. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). |
+| `catalogue`, `lane`, `dynamic`, `profile`, `reshape`, `record`, `sqlx`, `serde_json`, `reqwest` | Trusted, with no contracts of their own; the only assumption is the `PartialEq` / `Ord` one above. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). |
 
 The bounds that say a source's lanes fit the destination's profile are written
 `M::Denied: From<L::Denied>` (and likewise for `Transient` and `Fatal`), not
@@ -163,14 +170,25 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
      restates the generated `match`, so a caller knows which variant comes out.
      Creusot proves it against the generated body. Arms that use `when`,
      `into`, `with`, `field` or a braced leaf get no contract.
+   - a contract on the generated `Rejection::code` and `level` (and on the
+     per-variant `RejectionMetadata::field_code` / `field_level` they are
+     built from), proved against the generated `match`. A variant with its own
+     code states it: `result == FacilityRejectionCode::Closed`,
+     `result == Level::Warn`. A variant that takes its code from another
+     rejection (`delegate`, a lifted or composed case) states that the result
+     is what the source's function returns, wrapped in the variant, so the
+     source's contract carries through. A caller can then prove which code a
+     failure reports and at which level it is logged; see
+     `errlanes/tests/creusot/facility/src/codes.rs`. The code's conversion to
+     `&'static str` is verified but has no contract: Creusot does not accept a
+     string literal in a specification.
    - a logical model for the generated `*Code` enum, and Creusot's own
      `PartialEq` derive on it in place of the standard one, so its `eq` is
      proved against the contract Creusot's `PartialEq` requires;
    - `#[trusted]` on the generated items Creusot cannot translate or has no
-     specification for: the code catalogue consts, the methods of `Rejection`,
-     `RejectionCode`, `RejectionMetadata`, `Display` and `Error`, and `Hash` on
-     the code enum. None of them carries a contract, so nothing is assumed
-     about them.
+     specification for: the code catalogue consts, `Display`, `Error`, and
+     `Hash` on the code enum. None of them carries a contract, so nothing is
+     assumed about them.
 
    The module that holds the type needs no `#[trusted]`. A normal build gets
    the same code with or without the opt-in.
