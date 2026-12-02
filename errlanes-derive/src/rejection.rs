@@ -45,19 +45,22 @@ struct RejectionInput {
 /// from Creusot's derive, whose `eq` carries the contract Creusot's
 /// `PartialEq` requires and is proved against it, and `Hash` comes from
 /// [`creusot_model`]. A normal build gets the same derives either way.
+///
+/// `creusot` is the type's opt-in, known when the derive expands. The
+/// `cfg(creusot)` in the output is the consumer's build, which a proc macro
+/// cannot read and so leaves to the compiler. Both are needed: the Creusot
+/// derive names `::creusot_std`, which only an opted-in crate can resolve.
 fn code_derives(creusot: bool) -> TokenStream {
-    if !creusot {
-        return quote! {
-            #[derive(
-                ::core::fmt::Debug,
-                ::core::clone::Clone,
-                ::core::marker::Copy,
-                ::core::cmp::PartialEq,
-                ::core::cmp::Eq,
-                ::core::hash::Hash,
-            )]
-        };
-    }
+    let eq_and_hash = if creusot {
+        quote! {
+            #[cfg_attr(not(creusot), derive(::core::cmp::PartialEq, ::core::hash::Hash))]
+            #[cfg_attr(creusot, derive(::creusot_std::std::cmp::PartialEq))]
+        }
+    } else {
+        quote! {
+            #[derive(::core::cmp::PartialEq, ::core::hash::Hash)]
+        }
+    };
     quote! {
         #[derive(
             ::core::fmt::Debug,
@@ -65,8 +68,7 @@ fn code_derives(creusot: bool) -> TokenStream {
             ::core::marker::Copy,
             ::core::cmp::Eq,
         )]
-        #[cfg_attr(not(creusot), derive(::core::cmp::PartialEq, ::core::hash::Hash))]
-        #[cfg_attr(creusot, derive(::creusot_std::std::cmp::PartialEq))]
+        #eq_and_hash
     }
 }
 
