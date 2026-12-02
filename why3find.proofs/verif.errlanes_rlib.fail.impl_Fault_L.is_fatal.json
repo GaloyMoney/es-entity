@@ -1,0 +1,6 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": { "vc_is_fatal_L": { "prover": "alt-ergo", "time": 0.005 } }
+  }
+}

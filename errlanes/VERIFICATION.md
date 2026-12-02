@@ -41,8 +41,8 @@ Creusot proves a contract against the function body unless the item is marked
 | `carrier` | Proved, except `fail_absorb` and `fail_into_fault` (they call `Into::into` on a generic lane payload, whose precondition Creusot cannot see) and the formatting helpers. This covers every `IntoLanes` impl, `?` into `Fault` and `Fail`, and all 19 profile-widening conversions for both carriers. |
 | `classify` | Proved. |
 | `result_ext` | The `narrow_rejected` and `narrow_denied` engines, `own_fault` and `own_fail` are proved. The eleven `ResultExt` methods on `Result` are trusted: they go through `Result::map_err` with a trait method as the closure. |
-| `fail` | Trusted as a module (it holds `Display`, `Error` and the code catalogue). The contracts on the `Lift` blanket, `Fail::lift`, `lift_with`, `map_rejected`, `rejected`, `narrow_*` and `into_fault` are assumed. Each restates a `match` of four arms or fewer. |
-| `lane`, `dynamic`, `profile`, `reshape`, `record`, `sqlx`, `serde_json`, `reqwest` | Trusted, with no contracts. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). |
+| `fail` | Proved: the `Lift` blanket, `map_rejected`, `rejected`, `narrow_transient`, `narrow_denied`, `narrow_rejected` and `into_fault`, for `Fail` and `Fault`. `Fail::lift` and `lift_with` are trusted (generic `Into::into` on a lane payload, as in `carrier`). The two `Display::fmt` methods are trusted and carry no contract. `map_rejected` requires the precondition of the caller's closure. |
+| `catalogue`, `lane`, `dynamic`, `profile`, `reshape`, `record`, `sqlx`, `serde_json`, `reqwest` | Trusted, with no contracts, so nothing is assumed about them. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). |
 
 `creusot_models.rs` gives `Level`, `Lane`, `TransientKind`, `FatalKind` and
 `CodeInfo` a logical model. Their derived `PartialEq` / `Ord` do not type check

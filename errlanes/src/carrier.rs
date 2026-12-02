@@ -15,8 +15,9 @@ use creusot_std::{
 };
 
 use crate::{
+    catalogue::Level,
     classify::Classify,
-    fail::{Fail, Fault, Level, Lift, Rejection},
+    fail::{Fail, Fault, Lift, Rejection},
     lane::{Denied, Exhausted, Fatal, FatalKind, Lane, Transient},
     profile::{LaneProfile, NoLanes, Profile},
 };

@@ -1,0 +1,10 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_eq_Lane": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_is_denied_Self": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_lane_Self": { "prover": "alt-ergo", "time": 0.005 }
+    }
+  }
+}

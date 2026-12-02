@@ -1,6 +1,6 @@
 use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 
-use crate::fail::Level;
+use crate::catalogue::Level;
 
 /// Which of the four lanes an outcome travels in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]

@@ -1,6 +1,6 @@
 use crate::carrier::{LaneRef, LaneRejected};
+use crate::catalogue::Level;
 use crate::dynamic::message_chain;
-use crate::fail::Level;
 
 /// Span fields a boundary span must declare as `tracing::field::Empty` for
 /// [`crate::Laned::record`] to fill.

@@ -16,12 +16,13 @@
 use creusot_std::macros::trusted;
 
 mod carrier;
+#[cfg_attr(creusot, trusted)]
+mod catalogue;
 mod classify;
 #[cfg(creusot)]
 mod creusot_models;
 #[cfg_attr(creusot, trusted)]
 mod dynamic;
-#[cfg_attr(creusot, trusted)]
 mod fail;
 #[cfg_attr(creusot, trusted)]
 mod lane;
@@ -53,12 +54,13 @@ mod record;
 pub use carrier::LaneRef;
 #[doc(hidden)]
 pub use carrier::{IntoLanes, LaneRejected, kind};
-pub use classify::{Classify, RejectedSlot, RejectedUnion};
 #[doc(hidden)]
-pub use fail::__catalogue;
+pub use catalogue::__catalogue;
+pub use catalogue::{CodeInfo, Level, RejectionCode};
+pub use classify::{Classify, RejectedSlot, RejectedUnion};
 pub use fail::{
-    CodeInfo, Fail, Fault, Laned, Level, Lift, Rejection, RejectionCode, RejectionField,
-    RejectionMetadata, RejectionPayload, RejectionSource, UnmappedInto,
+    Fail, Fault, Laned, Lift, Rejection, RejectionField, RejectionMetadata, RejectionPayload,
+    RejectionSource, UnmappedInto,
 };
 pub use lane::{Denied, Exhausted, Fatal, FatalKind, Lane, Transient, TransientKind};
 pub use result_ext::ResultExt;
