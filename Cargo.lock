@@ -785,20 +785,20 @@ dependencies = [
 ]
 
 [[package]]
-name = "errlanes-creusot-facility"
+name = "errlanes-creusot-lower"
 version = "0.24.1-dev"
 dependencies = [
  "creusot-std",
  "errlanes",
- "errlanes-creusot-money",
 ]
 
 [[package]]
-name = "errlanes-creusot-money"
+name = "errlanes-creusot-upper"
 version = "0.24.1-dev"
 dependencies = [
  "creusot-std",
  "errlanes",
+ "errlanes-creusot-lower",
 ]
 
 [[package]]

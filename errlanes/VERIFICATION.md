@@ -123,7 +123,7 @@ commit the updated `why3find.proofs/`.
 ## Using the contracts from another crate
 
 The consumer test crates under `errlanes/tests/creusot/` are a working example:
-`money` returns a rejection from a contract-carrying function, and `facility`
+`lower` returns a rejection from a contract-carrying function, and `upper`
 propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
 `narrow_rejected()`, a partial lift and lane widening.
 
@@ -145,11 +145,11 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
    use creusot_std::macros::ensures;
 
    #[cfg_attr(creusot, ensures(match result {
-       Ok(t) => t.units@ == a.units@ + b.units@,
-       Err(Fail::Rejected(FacilityRejection::TotalOverflow)) => a.units@ + b.units@ > u128::MAX@,
+       Ok(t) => t.value@ == a.value@ + b.value@,
+       Err(Fail::Rejected(UpperRejection::SumOverflow)) => a.value@ + b.value@ > u128::MAX@,
        Err(_) => false,
    }))]
-   pub fn total(a: Money, b: Money) -> Result<Money, Fail<FacilityRejection, lanes!(Fatal)>> {
+   pub fn total(a: Tagged, b: Tagged) -> Result<Tagged, Fail<UpperRejection, lanes!(Fatal)>> {
        Ok(checked_add(a, b)?)
    }
    ```
@@ -159,8 +159,8 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
    ```rust
    #[derive(Debug, errlanes::Rejection, errlanes::Lift)]
    #[rejection(creusot)]
-   #[lift(MoneyRejection)]
-   pub enum FacilityRejection { /* ... */ }
+   #[lift(LowerRejection)]
+   pub enum UpperRejection { /* ... */ }
    ```
 
    `#[rejection(creusot)]` makes the derives emit, behind `cfg(creusot)`:
@@ -173,13 +173,13 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
    - a contract on the generated `Rejection::code` and `level` (and on the
      per-variant `RejectionMetadata::field_code` / `field_level` they are
      built from), proved against the generated `match`. A variant with its own
-     code states it: `result == FacilityRejectionCode::Closed`,
+     code states it: `result == UpperRejectionCode::Disabled`,
      `result == Level::Warn`. A variant that takes its code from another
      rejection (`delegate`, a lifted or composed case) states that the result
      is what the source's function returns, wrapped in the variant, so the
      source's contract carries through. A caller can then prove which code a
      failure reports and at which level it is logged; see
-     `errlanes/tests/creusot/facility/src/codes.rs`. The code's conversion to
+     `errlanes/tests/creusot/upper/src/codes.rs`. The code's conversion to
      `&'static str` is verified but has no contract: Creusot does not accept a
      string literal in a specification.
    - a logical model for the generated `*Code` enum, and Creusot's own
@@ -198,7 +198,7 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
 
 4. Creusot does not support `async fn`. Keep IO in an async shell (in a trusted
    module) and pass its results to a synchronous function that carries the
-   contract. `errlanes/tests/creusot/facility/src/service.rs` shows the shape.
+   contract. `errlanes/tests/creusot/upper/src/service.rs` shows the shape.
 
 ## Limits
 

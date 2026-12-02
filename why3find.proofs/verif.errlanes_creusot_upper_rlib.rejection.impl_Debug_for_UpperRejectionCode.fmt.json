@@ -1,0 +1,12 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_debug_tuple_field1_finish": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_elim_SumOverflow": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_elim_WrongTag": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_fmt_UpperRejectionCode": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_write_str": { "prover": "alt-ergo", "time": 0.004 }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_Upper": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_from_ref_str": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_from_ref_str'0": { "prover": "alt-ergo", "time": 0.01 },
+      "vc_into_UpperRejectionCode": { "prover": "alt-ergo", "time": 0.007 }
+    }
+  }
+}
