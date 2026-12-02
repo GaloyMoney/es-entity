@@ -5,7 +5,6 @@
 #[cfg(creusot)]
 use creusot_std::macros::ensures;
 
-#[cfg_attr(creusot, creusot_std::macros::trusted)]
 mod rejection;
 // A glob, so that the hidden `MoneyRejectionSchema` macro that
 // `errlanes::compose` looks up next to the type is re-exported too.

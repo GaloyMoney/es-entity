@@ -8,7 +8,6 @@ use creusot_std::macros::ensures;
 use errlanes::{Fail, ResultExt, lanes};
 use errlanes_creusot_money::{Money, checked_add};
 
-#[cfg_attr(creusot, creusot_std::macros::trusted)]
 mod rejection;
 pub use rejection::*;
 

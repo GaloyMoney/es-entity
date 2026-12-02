@@ -1,6 +1,6 @@
-//! The rejection types of level 2. As in level 1, the module is `#[trusted]`
-//! for Creusot (on the `mod` item in `lib.rs`), so the contracts that
-//! `#[rejection(creusot)]` puts on the generated conversions are assumed here.
+//! The rejection types of level 2. Creusot proves the contracts that
+//! `#[rejection(creusot)]` puts on the generated conversions against the
+//! generated `match`.
 
 use errlanes_creusot_money::{MoneyRejection, MoneyRejectionSchema};
 

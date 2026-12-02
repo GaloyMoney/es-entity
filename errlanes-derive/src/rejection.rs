@@ -40,11 +40,14 @@ struct RejectionInput {
 /// The derives on a generated code enum. Written as full paths so they stay
 /// unambiguous next to a glob import that brings its own `Clone` or
 /// `PartialEq` derive into scope (`creusot_std::prelude::*` does).
-struct CodeDerives;
-const CODE_DERIVES: CodeDerives = CodeDerives;
-impl quote::ToTokens for CodeDerives {
-    fn to_tokens(&self, tokens: &mut TokenStream) {
-        tokens.extend(quote! {
+///
+/// With `#[rejection(creusot)]` and under `cfg(creusot)`, `PartialEq` comes
+/// from Creusot's derive, whose `eq` carries the contract Creusot's
+/// `PartialEq` requires and is proved against it, and `Hash` comes from
+/// [`creusot_model`]. A normal build gets the same derives either way.
+fn code_derives(creusot: bool) -> TokenStream {
+    if !creusot {
+        return quote! {
             #[derive(
                 ::core::fmt::Debug,
                 ::core::clone::Clone,
@@ -53,13 +56,28 @@ impl quote::ToTokens for CodeDerives {
                 ::core::cmp::Eq,
                 ::core::hash::Hash,
             )]
-        });
+        };
+    }
+    quote! {
+        #[derive(
+            ::core::fmt::Debug,
+            ::core::clone::Clone,
+            ::core::marker::Copy,
+            ::core::cmp::Eq,
+        )]
+        #[cfg_attr(not(creusot), derive(::core::cmp::PartialEq, ::core::hash::Hash))]
+        #[cfg_attr(creusot, derive(::creusot_std::std::cmp::PartialEq))]
     }
 }
 
-/// The logical model of a generated code enum is the value itself. Creusot's
-/// contract for `PartialEq::eq` is stated over this model, so the derived
-/// `PartialEq` does not type check without it.
+/// What a generated code enum needs under Creusot, behind `cfg(creusot)`.
+///
+/// Its logical model is the value itself. Creusot's contract for
+/// `PartialEq::eq` is stated over this model.
+///
+/// Its `Hash` is written out and trusted, with no contract: Creusot has no
+/// specification for `Hash`, so it cannot verify the derived one. It hashes
+/// the code string, which agrees with `Eq` (equal codes have equal strings).
 fn creusot_model(code_ident: &Ident) -> TokenStream {
     quote! {
         #[cfg(creusot)]
@@ -71,7 +89,49 @@ fn creusot_model(code_ident: &Ident) -> TokenStream {
                 self
             }
         }
+
+        #[cfg(creusot)]
+        impl ::core::hash::Hash for #code_ident {
+            #[::creusot_std::macros::trusted]
+            fn hash<H: ::core::hash::Hasher>(&self, state: &mut H) {
+                ::core::hash::Hash::hash(
+                    ::core::convert::Into::<&'static str>::into(*self),
+                    state,
+                )
+            }
+        }
     }
+}
+
+/// Marks each generated `const` and `impl` in `tokens` as `#[trusted]` for
+/// Creusot, when the type opted in with `#[rejection(creusot)]`. These are the
+/// items Creusot cannot translate (the code catalogue, `Display`, `Error`) and
+/// none of them carries a contract, so nothing is assumed about them. Scoping
+/// the trust here keeps the module that holds the type untrusted, so the
+/// contracts on the generated conversions are proved.
+pub(crate) fn creusot_trusted(creusot: bool, tokens: TokenStream) -> syn::Result<TokenStream> {
+    if !creusot {
+        return Ok(tokens);
+    }
+    let mut file: syn::File = syn::parse2(tokens)?;
+    let trusted: syn::Attribute =
+        syn::parse_quote!(#[cfg_attr(creusot, ::creusot_std::macros::trusted)]);
+    for item in &mut file.items {
+        match item {
+            syn::Item::Const(item) => item.attrs.push(trusted.clone()),
+            syn::Item::Impl(item) => {
+                for member in &mut item.items {
+                    match member {
+                        syn::ImplItem::Fn(member) => member.attrs.push(trusted.clone()),
+                        syn::ImplItem::Const(member) => member.attrs.push(trusted.clone()),
+                        _ => {}
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(quote! { #file })
 }
 
 impl RejectionInput {
@@ -272,10 +332,12 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
             if input.creusot {
                 out.extend(creusot_model(&code_ident));
             }
+            let code_derives = code_derives(input.creusot);
             out.extend(quote! {
-                #CODE_DERIVES
+                #code_derives
                 pub enum #code_ident { #ident }
-
+            });
+            let mut untranslated = quote! {
                 impl #code_ident {
                     pub const ALL: &'static [&'static str] = &[#code];
                 }
@@ -312,7 +374,7 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                         #level
                     }
                 }
-            });
+            };
 
             if !error_manual {
                 std_error::reject_from_field_attr(&raw.fields).map_err(darling::Error::from)?;
@@ -342,8 +404,9 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                     }],
                 )
                 .map_err(darling::Error::from)?;
-                out.extend(display_tokens);
+                untranslated.extend(display_tokens);
             }
+            out.extend(creusot_trusted(input.creusot, untranslated).map_err(darling::Error::from)?);
 
             return Ok(out);
         }
@@ -697,14 +760,16 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
     } else {
         TokenStream::new()
     };
+    let code_derives = code_derives(input.creusot);
     let mut tokens = quote! {
         #creusot_model
 
-        #CODE_DERIVES
+        #code_derives
         pub enum #code_ident {
             #(#code_variants),*
         }
-
+    };
+    let mut untranslated = quote! {
         #[allow(non_upper_case_globals)]
         const #parts_ident: &[&[errlanes::CodeInfo]] = &[#(#code_parts),*];
         #[allow(non_upper_case_globals)]
@@ -754,9 +819,7 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
         }
     };
 
-    tokens.extend(metadata);
-    tokens.extend(schema);
-    tokens.extend(from_impls);
+    untranslated.extend(metadata);
     if !error_manual {
         // See the sibling call site above: `Rejection`'s own impl doesn't
         // infer generic bounds, so `emit`'s returned `extra` bounds have
@@ -764,7 +827,10 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
         let (display_tokens, _extra) =
             std_error::emit(ident, &ast.generics, DisplayDefault::Code, &display_units)
                 .map_err(darling::Error::from)?;
-        tokens.extend(display_tokens);
+        untranslated.extend(display_tokens);
     }
+    tokens.extend(creusot_trusted(input.creusot, untranslated).map_err(darling::Error::from)?);
+    tokens.extend(schema);
+    tokens.extend(from_impls);
     Ok(tokens)
 }

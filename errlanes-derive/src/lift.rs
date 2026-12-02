@@ -958,8 +958,7 @@ fn conversion_impl(
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
     // The contract restates the conversion: the result is what the `match`
-    // below produces. Creusot proves it against the body unless the impl sits
-    // in a `#[trusted]` module, where it is assumed.
+    // below produces. Creusot proves it against the body.
     let contract = |unhandled: Option<&syn::Ident>| {
         if !spec {
             return TokenStream::new();

@@ -1,7 +1,6 @@
-//! The rejection type, in its own module so that the module can be marked
-//! `#[trusted]` for Creusot (on the `mod` item in `lib.rs`): Creusot cannot
-//! translate everything `errlanes::Rejection` generates. See
-//! `errlanes/VERIFICATION.md`.
+//! The rejection type. `#[rejection(creusot)]` makes the derive mark the
+//! generated items Creusot cannot translate as trusted itself, so this module
+//! is verified like any other. See `errlanes/VERIFICATION.md`.
 
 #[derive(Debug, errlanes::Rejection)]
 #[rejection(creusot)]

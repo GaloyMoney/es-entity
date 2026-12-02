@@ -132,13 +132,7 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
    }
    ```
 
-3. Put rejection types in their own module and mark it trusted, and opt each
-   type into contracts:
-
-   ```rust
-   #[cfg_attr(creusot, creusot_std::macros::trusted)]
-   mod rejection;
-   ```
+3. Opt each rejection type into contracts:
 
    ```rust
    #[derive(Debug, errlanes::Rejection, errlanes::Lift)]
@@ -149,19 +143,25 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
 
    `#[rejection(creusot)]` makes the derives emit, behind `cfg(creusot)`:
 
-   - a logical model for the generated `*Code` enum;
    - a contract on each generated `From` (total lift, `compose`) and `Lift`
      (partial lift) whose arms only move a case into a variant. The contract
      restates the generated `match`, so a caller knows which variant comes out.
-     Arms that use `when`, `into`, `with`, `field` or a braced leaf get no
-     contract.
+     Creusot proves it against the generated body. Arms that use `when`,
+     `into`, `with`, `field` or a braced leaf get no contract.
+   - a logical model for the generated `*Code` enum, and Creusot's own
+     `PartialEq` derive on it in place of the standard one, so its `eq` is
+     proved against the contract Creusot's `PartialEq` requires;
+   - `#[trusted]` on the generated items Creusot cannot translate or has no
+     specification for: the code catalogue consts, the methods of `Rejection`,
+     `RejectionCode`, `RejectionMetadata`, `Display` and `Error`, and `Hash` on
+     the code enum. None of them carries a contract, so nothing is assumed
+     about them.
+
+   The module that holds the type needs no `#[trusted]`. A normal build gets
+   the same code with or without the opt-in.
 
    It is opt-in because the generated code names `::creusot_std`, which only a
    crate that depends on it can resolve.
-
-   The module has to be trusted because Creusot cannot translate everything
-   `derive(Rejection)` generates (the code catalogue consts, `Hash`, `Display`).
-   The contracts on the generated conversions are therefore assumed, not proved.
 
 4. Creusot does not support `async fn`. Keep IO in an async shell (in a trusted
    module) and pass its results to a synchronous function that carries the

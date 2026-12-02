@@ -1,0 +1,10 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_Overflow": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_eq_LimitRejectionCode": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_eq_MoneyRejectionCode": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}
