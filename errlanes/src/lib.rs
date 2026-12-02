@@ -30,7 +30,6 @@ mod lane;
 mod lanes_macro;
 #[cfg_attr(creusot, trusted)]
 pub mod profile;
-#[cfg_attr(creusot, trusted)]
 mod reshape;
 mod result_ext;
 pub use profile::{AllLanes, LaneProfile, NoLanes};
