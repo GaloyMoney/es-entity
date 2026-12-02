@@ -2,7 +2,22 @@
   "profile": [],
   "proofs": {
     "Coma": {
-      "refines": { "prover": "alt-ergo", "time": 0.007 },
+      "refines": {
+        "tactic": "compute_specified",
+        "children": [
+          {
+            "tactic": "split_vc",
+            "children": [
+              { "prover": "alt-ergo", "time": 0.009 },
+              { "prover": "alt-ergo", "time": 0.009 },
+              { "prover": "alt-ergo", "time": 0.009 },
+              { "prover": "alt-ergo", "time": 0.014 },
+              { "prover": "alt-ergo", "time": 0.012 },
+              { "prover": "alt-ergo", "time": 0.01 }
+            ]
+          }
+        ]
+      },
       "vc_into_lanes_E": { "prover": "alt-ergo", "time": 0.006 }
     }
   }

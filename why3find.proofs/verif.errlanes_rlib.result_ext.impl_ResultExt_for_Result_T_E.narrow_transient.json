@@ -1,0 +1,14 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_Err": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_elim_Ok": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_narrow_transient_E": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_narrow_transient_Result_T_E": {
+        "prover": "alt-ergo",
+        "time": 0.019
+      }
+    }
+  }
+}
