@@ -1,17 +1,63 @@
-//! The operator level and the code catalogue of a rejection family. Nothing
-//! here carries a Creusot contract; the module is skipped by the verifier
-//! (see `errlanes/VERIFICATION.md`).
+//! The operator level and the code catalogue of a rejection family. See
+//! `errlanes/VERIFICATION.md` for what Creusot verifies here.
 
-use std::fmt;
+#[cfg(creusot)]
+use creusot_std::{
+    logic::ord::{OrdLogic, PartialOrdLogic},
+    macros::ensures,
+    model::DeepModel,
+};
+
+use std::{cmp::Ordering, fmt};
 
 /// Operator level, independent of any tracing dependency in the core API.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+// Under Creusot, `PartialEq` comes from Creusot's derive, whose `eq` is proved
+// against the contract Creusot's `PartialEq` requires. A normal build uses the
+// standard derive. `Ord` is written out below, in every build, so that the
+// verified ordering is the one that ships.
+#[derive(Debug, Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(PartialEq))]
+#[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub enum Level {
     Trace,
     Debug,
     Info,
     Warn,
     Error,
+}
+
+impl Level {
+    /// Position in declaration order, least severe first.
+    #[cfg_attr(creusot, ensures(result@ == self.deep_model()))]
+    fn rank(self) -> u8 {
+        match self {
+            Level::Trace => 0,
+            Level::Debug => 1,
+            Level::Info => 2,
+            Level::Warn => 3,
+            Level::Error => 4,
+        }
+    }
+}
+
+/// Declaration order, as `derive(Ord)` would give. The contracts are the ones
+/// Creusot's `Ord` and `PartialOrd` require of every implementation.
+impl Ord for Level {
+    #[cfg_attr(creusot, ensures(
+        result == (*self).deep_model().cmp_log((*other).deep_model())
+    ))]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.rank().cmp(&other.rank())
+    }
+}
+
+impl PartialOrd for Level {
+    #[cfg_attr(creusot, ensures(
+        result == (*self).deep_model().partial_cmp_log((*other).deep_model())
+    ))]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
 }
 
 impl Level {
@@ -55,7 +101,11 @@ impl From<Level> for tracing::Level {
 /// }
 /// # fn main() {}
 /// ```
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+// `PartialEq` as for `Level`. Under Creusot `Hash` is written out in
+// `creusot_models.rs`, because Creusot has no specification for it.
+#[derive(Debug, Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(PartialEq, Hash))]
+#[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub struct CodeInfo {
     /// The wire identity, exactly what `Into<&'static str>` on the `Code` yields.
     pub code: &'static str,
@@ -92,10 +142,19 @@ pub trait RejectionCode:
 }
 
 /// Const helpers the derive uses to build a deduplicated catalogue.
+///
+/// They are trusted for Creusot and carry no contract. Each runs only during
+/// constant evaluation, where a panic (an index out of bounds, an overflow, a
+/// failed `assert!`) is a compile error in the crate that derives the
+/// rejection, and Creusot's loop invariants cannot be written in a `const fn`.
 #[doc(hidden)]
 pub mod __catalogue {
+    #[cfg(creusot)]
+    use creusot_std::macros::trusted;
+
     use super::CodeInfo;
 
+    #[cfg_attr(creusot, trusted)]
     const fn str_eq(a: &str, b: &str) -> bool {
         let (a, b) = (a.as_bytes(), b.as_bytes());
         if a.len() != b.len() {
@@ -113,6 +172,7 @@ pub mod __catalogue {
 
     /// Whether `code` is already among the first `taken` distinct entries
     /// found by walking `parts` in order (used to implement first-wins).
+    #[cfg_attr(creusot, trusted)]
     const fn seen_before(parts: &[&[CodeInfo]], part: usize, idx: usize) -> bool {
         let code = parts[part][idx].code;
         let mut p = 0;
@@ -131,6 +191,7 @@ pub mod __catalogue {
     }
 
     /// Count of distinct `code`s across `parts`, first occurrence wins.
+    #[cfg_attr(creusot, trusted)]
     pub const fn catalogue_len(parts: &[&[CodeInfo]]) -> usize {
         let mut n = 0;
         let mut p = 0;
@@ -149,6 +210,7 @@ pub mod __catalogue {
 
     /// The distinct entries of `parts` in declaration order. `N` must equal
     /// [`catalogue_len`]; a mismatch is a const-eval (compile) error.
+    #[cfg_attr(creusot, trusted)]
     pub const fn catalogue<const N: usize>(parts: &[&[CodeInfo]]) -> [CodeInfo; N] {
         assert!(catalogue_len(parts) == N, "catalogue length mismatch");
         let mut out = [CodeInfo {
@@ -172,6 +234,7 @@ pub mod __catalogue {
     }
 
     /// The `code` of every entry, same order.
+    #[cfg_attr(creusot, trusted)]
     pub const fn codes_of<const N: usize>(entries: &[CodeInfo]) -> [&'static str; N] {
         assert!(entries.len() == N, "catalogue length mismatch");
         let mut out = [""; N];

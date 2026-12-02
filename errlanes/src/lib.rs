@@ -17,7 +17,6 @@
 use creusot_std::macros::trusted;
 
 mod carrier;
-#[cfg_attr(creusot, trusted)]
 mod catalogue;
 mod classify;
 #[cfg(creusot)]
@@ -25,7 +24,6 @@ mod creusot_models;
 #[cfg_attr(creusot, trusted)]
 mod dynamic;
 mod fail;
-#[cfg_attr(creusot, trusted)]
 mod lane;
 mod lanes_macro;
 #[cfg_attr(creusot, trusted)]

@@ -1,0 +1,13 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_default_Denied": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_default_Option_Arc_dyn_Error_Global": {
+        "prover": "alt-ergo",
+        "time": 0.005
+      },
+      "vc_default_Option_Cow_str": { "prover": "alt-ergo", "time": 0.004 }
+    }
+  }
+}

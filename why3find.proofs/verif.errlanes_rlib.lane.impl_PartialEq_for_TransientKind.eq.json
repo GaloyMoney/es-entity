@@ -1,0 +1,6 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": { "vc_eq_TransientKind": { "prover": "alt-ergo", "time": 0.02 } }
+  }
+}

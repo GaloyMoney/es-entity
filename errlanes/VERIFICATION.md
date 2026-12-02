@@ -38,12 +38,14 @@ Creusot proves a contract against the function body unless the item is marked
 errlanes is assumed:** every item that carries one is proved, and every
 `#[trusted]` item carries none.
 
-One assumption remains that is not written in errlanes. Creusot's own
-specification of `PartialEq` and `Ord` puts a contract on every implementation
-of those traits, and the std-derived implementations for `Level`, `CodeInfo`,
-`Lane`, `TransientKind` and `FatalKind` sit in trusted modules. Creusot
-therefore assumes that their `eq` and `cmp` agree with the logical models in
-`creusot_models.rs` and does not check it.
+That includes the contracts Creusot's own specification puts on every
+`PartialEq` and `Ord` implementation. For `Level`, `CodeInfo`, `Lane`,
+`TransientKind` and `FatalKind`, `eq` comes from Creusot's `PartialEq` derive
+under `cfg(creusot)` and is proved against the logical models in
+`creusot_models.rs`; a normal build uses the standard derive. `Ord` for `Level`
+is written by hand, the same code in every build, and proved. `Hash` for these
+types is written out under `cfg(creusot)` and trusted, because Creusot has no
+specification for it.
 
 `errlanes/tests/creusot_trust.rs` keeps it that way. It runs in the ordinary
 test suite and fails if a `#[trusted]` item carries an `ensures` or `requires`,
@@ -59,7 +61,9 @@ it trusted is not available.
 | `result_ext` | Proved: the `narrow_rejected` and `narrow_denied` engines, `own_fault`, `own_fail`, and the `ResultExt` methods `narrow_rejected`, `narrow_transient`, `narrow_denied`, `rejected`, `narrow_rejected_with`, `map_rejected`, `into_fault`, `into_fail` and `classify`. Their bodies are a `match` rather than `Result::map_err`, for which Creusot has no specification. `map_rejected` and `narrow_rejected_with` require the precondition of the caller's closure. `ResultExt::lift` is proved too. `record` is trusted and carries no contract. |
 | `fail` | Proved: the `Lift` blanket, `Fail::lift`, `lift_with`, `map_rejected`, `rejected`, `narrow_transient`, `narrow_denied`, `narrow_rejected` and `into_fault`, for `Fail` and `Fault`. `map_rejected` and `lift_with` require the precondition of the caller's closure. The two `Display::fmt` methods are trusted and carry no contract. |
 | `reshape` | Verified. It holds only type-level definitions, so there is nothing to prove. |
-| `catalogue`, `lane`, `dynamic`, `profile` | Trusted, with no contracts of their own; the only assumption is the `PartialEq` / `Ord` one above. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). `lane` matches on string literals and `dynamic` walks `dyn Error` chains, neither of which Creusot can verify today. `catalogue` could be verified with more work: its derived `PartialEq` / `Ord` / `Hash` and its const loops do not prove as written. |
+| `catalogue` | Verified: `Level` (`eq`, `cmp`, `partial_cmp`, `as_str`) and `CodeInfo` (`eq`). The five const helpers in `__catalogue` are trusted and carry no contract: they run only during constant evaluation, where a panic is a compile error, and a loop invariant cannot be written in a `const fn`. |
+| `lane` | Verified, except for 16 trusted functions without contracts: `from_sqlstate` (matches on string literals), the constructors that store a `dyn Error` (`with_source`, `from_boxed`), the builders that take `impl Into<Cow<str>>` (`with_context`, `with_object`, `with_action`, `invariant`), `Denied::context`, and the `Display::fmt` methods that use `write!`. Creusot has no specification for any of these. |
+| `dynamic`, `profile` | Trusted, with no contracts. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). `dynamic` walks `dyn Error` chains through `source` and `downcast_ref`, for which Creusot has no specification. |
 | `record`, `sqlx`, `serde_json`, `reqwest` | Behind cargo features that `cargo creusot` does not enable, so they are not part of the run at all. The `trusted` marker only matters if someone enables the features: `sqlx` and `record` then fail to translate (a forbidden `dyn` type; `tracing` types without a model), and `serde_json` and `reqwest` call foreign functions that have no Creusot specification. |
 
 The bounds that say a source's lanes fit the destination's profile are written
@@ -69,8 +73,8 @@ knows the contract of `From::from` on a generic type and not that of
 `Into::into`, so only the `From` form lets it prove the conversions.
 
 `creusot_models.rs` gives `Level`, `Lane`, `TransientKind`, `FatalKind` and
-`CodeInfo` a logical model. Their derived `PartialEq` / `Ord` do not type check
-under Creusot without one.
+`CodeInfo` a logical model, which their `PartialEq` / `Ord` are proved against,
+and holds their `Hash` for the Creusot build.
 
 The `lanes!` macro lives in `lanes_macro.rs`, outside `profile`: an attribute
 macro on a module makes a `#[macro_export]` macro inside it unreachable through

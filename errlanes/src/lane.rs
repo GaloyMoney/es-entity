@@ -1,9 +1,24 @@
+//! The lane payloads. Creusot verifies this module except for the functions
+//! marked `trusted`, none of which carries a contract: those that store or
+//! return a `dyn Error`, format with `write!`, convert through
+//! `impl Into<Cow<str>>`, or match on string literals. Creusot has no
+//! specification for any of these. See `errlanes/VERIFICATION.md`.
+
+#[cfg(creusot)]
+use creusot_std::macros::trusted;
+
 use std::{borrow::Cow, error::Error, fmt, sync::Arc};
 
 use crate::catalogue::Level;
 
 /// Which of the four lanes an outcome travels in.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+// Under Creusot, `PartialEq` comes from Creusot's derive, whose `eq` is proved
+// against the contract Creusot's `PartialEq` requires, and `Hash` is written
+// out in `creusot_models.rs`. A normal build uses the standard derives. The
+// same holds for `TransientKind` and `FatalKind`.
+#[derive(Debug, Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(PartialEq, Hash))]
+#[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub enum Lane {
     Rejected,
     Denied,
@@ -43,7 +58,9 @@ impl fmt::Display for Lane {
 
 /// Why a [`Transient`] outcome may succeed on retry.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(PartialEq, Hash))]
+#[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub enum TransientKind {
     OptimisticConflict,
     SerializationFailure,
@@ -103,6 +120,7 @@ impl TransientKind {
     /// [`TransientKind`] a Postgres SQLSTATE code maps to, independent of
     /// `sqlx::Error`. Lives here, not behind the `sqlx` feature, so it is
     /// reachable without that dependency.
+    #[cfg_attr(creusot, trusted)]
     pub fn from_sqlstate(code: &str) -> Option<Self> {
         match code {
             "40001" => Some(TransientKind::SerializationFailure),
@@ -145,11 +163,13 @@ impl Transient {
         Self::new(kind).with_source(e)
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn with_source(mut self, e: impl Error + Send + Sync + 'static) -> Self {
         self.source = Some(Arc::new(e));
         self
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn with_context(mut self, c: impl Into<Cow<'static, str>>) -> Self {
         self.context = Some(c.into());
         self
@@ -169,6 +189,7 @@ impl Transient {
 }
 
 impl fmt::Display for Transient {
+    #[cfg_attr(creusot, trusted)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "transient({})", self.kind)?;
         if let Some(ctx) = &self.context {
@@ -188,7 +209,9 @@ impl Error for Transient {
 
 /// Why a [`Fatal`] outcome is a bug, a misconfiguration, or corrupt state.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(PartialEq, Hash))]
+#[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub enum FatalKind {
     Invariant,
     Config,
@@ -267,6 +290,7 @@ impl Fatal {
 
     /// As [`Transient::with_source`]. Takes `self` so a `Fatal` built from a
     /// lane table can be given its source afterwards.
+    #[cfg_attr(creusot, trusted)]
     pub fn with_source(mut self, e: impl Error + Send + Sync + 'static) -> Self {
         self.source = Some(Arc::new(e));
         self
@@ -275,6 +299,7 @@ impl Fatal {
     /// Explicit escape hatch for a source that only arrives boxed. There is
     /// no `From<Box<dyn Error>>` — a caller must say out loud that it is
     /// discarding whatever lane the boxed error might have carried.
+    #[cfg_attr(creusot, trusted)]
     pub fn from_boxed(kind: FatalKind, e: Box<dyn Error + Send + Sync>) -> Self {
         Self {
             kind,
@@ -292,6 +317,7 @@ impl Fatal {
         Self::new(kind).with_context(crate::dynamic::message_chain(e))
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn invariant(msg: impl Into<Cow<'static, str>>) -> Self {
         Self {
             kind: FatalKind::Invariant,
@@ -301,6 +327,7 @@ impl Fatal {
         }
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn with_context(mut self, c: impl Into<Cow<'static, str>>) -> Self {
         self.context = Some(c.into());
         self
@@ -322,6 +349,7 @@ impl Fatal {
 }
 
 impl fmt::Display for Fatal {
+    #[cfg_attr(creusot, trusted)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(f, "fatal({})", self.kind)?;
         if let Some(ctx) = &self.context {
@@ -357,26 +385,31 @@ impl Denied {
         Self::new().with_source(e)
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn with_object(mut self, object: impl Into<Cow<'static, str>>) -> Self {
         self.object = Some(object.into());
         self
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn with_action(mut self, action: impl Into<Cow<'static, str>>) -> Self {
         self.action = Some(action.into());
         self
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn with_source(mut self, e: impl Error + Send + Sync + 'static) -> Self {
         self.source = Some(Arc::new(e));
         self
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn with_context(mut self, c: impl Into<Cow<'static, str>>) -> Self {
         self.context = Some(c.into());
         self
     }
 
+    #[cfg_attr(creusot, trusted)]
     pub fn context(&self) -> Option<&str> {
         self.context.as_deref()
     }
@@ -396,6 +429,7 @@ impl Denied {
 }
 
 impl fmt::Display for Denied {
+    #[cfg_attr(creusot, trusted)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("denied")?;
         if self.action.is_some() || self.object.is_some() {
@@ -427,6 +461,7 @@ pub struct Exhausted {
 }
 
 impl fmt::Display for Exhausted {
+    #[cfg_attr(creusot, trusted)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,

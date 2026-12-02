@@ -1,0 +1,16 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_from_error_impl_32_Error_32__43__32_Send_32__43__32_Sync_32__43__32__39_static": {
+        "prover": "alt-ergo",
+        "time": 0.005
+      },
+      "vc_new": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_with_source_impl_32_Error_32__43__32_Send_32__43__32_Sync_32__43__32__39_static": {
+        "prover": "alt-ergo",
+        "time": 0.005
+      }
+    }
+  }
+}

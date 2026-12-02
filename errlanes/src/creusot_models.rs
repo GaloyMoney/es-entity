@@ -1,6 +1,6 @@
-//! Logical models for the plain enums and structs that derive `PartialEq` /
-//! `Ord`. Creusot's contracts for `eq` and `cmp` are stated over the deep
-//! model, so the std derives do not type check without these.
+//! Logical models for the plain enums and structs that implement `PartialEq`
+//! / `Ord`. Creusot's contracts for `eq` and `cmp` are stated over the deep
+//! model, and each implementation is proved against it.
 
 use creusot_std::{
     logic::{Int, Seq},
@@ -71,6 +71,32 @@ impl DeepModel for FatalKind {
             FatalKind::Exhausted => 5,
             FatalKind::Denied => 6,
         }
+    }
+}
+
+/// `Hash` for the lane enums under Creusot, where the standard derive is
+/// switched off (see `lane.rs`). Creusot has no specification for `Hash`, so
+/// the function is trusted and carries no contract. It hashes the name, which
+/// agrees with `Eq`.
+macro_rules! hash_by_name {
+    ($($ty:ty),*) => {$(
+        impl core::hash::Hash for $ty {
+            #[creusot_std::macros::trusted]
+            fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+                self.as_str().hash(state)
+            }
+        }
+    )*};
+}
+
+hash_by_name!(Lane, TransientKind, FatalKind);
+
+/// As above, for `CodeInfo`: both fields, as the standard derive hashes them.
+impl core::hash::Hash for CodeInfo {
+    #[creusot_std::macros::trusted]
+    fn hash<H: core::hash::Hasher>(&self, state: &mut H) {
+        self.code.hash(state);
+        self.description.hash(state);
     }
 }
 
