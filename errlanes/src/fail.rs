@@ -366,12 +366,11 @@ impl<D, L: LaneProfile> Fail<D, L> {
         Fail::Transient(_) => match result { Fail::Transient(_) => true, _ => false },
         Fail::Fatal(_) => match result { Fail::Fatal(_) => true, _ => false },
     }))]
-    #[cfg_attr(creusot, trusted)]
     pub fn lift<P: Lift<D>, M: LaneProfile>(self) -> Fail<P, M>
     where
-        L::Denied: Into<M::Denied>,
-        L::Transient: Into<M::Transient>,
-        L::Fatal: Into<M::Fatal>,
+        M::Denied: From<L::Denied>,
+        M::Transient: From<L::Transient>,
+        M::Fatal: From<L::Fatal>,
         P::Unmapped: UnmappedInto<M::Fatal>,
     {
         match self {
@@ -385,6 +384,10 @@ impl<D, L: LaneProfile> Fail<D, L> {
         }
     }
 
+    #[cfg_attr(creusot, requires(match self {
+        Fail::Rejected(d) => f.precondition((d,)),
+        _ => true,
+    }))]
     #[cfg_attr(creusot, ensures(match self {
         Fail::Rejected(d) => exists<l: Result<P, Fatal>>
             f.postcondition_once((d,), l)
@@ -396,15 +399,14 @@ impl<D, L: LaneProfile> Fail<D, L> {
         Fail::Transient(_) => match result { Fail::Transient(_) => true, _ => false },
         Fail::Fatal(_) => match result { Fail::Fatal(_) => true, _ => false },
     }))]
-    #[cfg_attr(creusot, trusted)]
     pub fn lift_with<P, M: LaneProfile<Fatal = Fatal>>(
         self,
         f: impl FnOnce(D) -> Result<P, Fatal>,
     ) -> Fail<P, M>
     where
-        L::Denied: Into<M::Denied>,
-        L::Transient: Into<M::Transient>,
-        L::Fatal: Into<M::Fatal>,
+        M::Denied: From<L::Denied>,
+        M::Transient: From<L::Transient>,
+        M::Fatal: From<L::Fatal>,
     {
         match self {
             Self::Rejected(d) => match f(d) {

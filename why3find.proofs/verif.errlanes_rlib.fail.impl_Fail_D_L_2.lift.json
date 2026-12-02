@@ -1,0 +1,22 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_Denied": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_Err": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_Fatal": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_elim_Ok": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_Rejected": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_Transient": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_from_Denied": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_from_Fatal": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_from_Transient": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_into_Denied": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_into_Fatal": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_into_Transient": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_lift_D": { "prover": "alt-ergo", "time": 0.053 },
+      "vc_lift_P": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_unmapped_into_Unmapped": { "prover": "alt-ergo", "time": 0.007 }
+    }
+  }
+}

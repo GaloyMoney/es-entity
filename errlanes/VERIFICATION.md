@@ -34,15 +34,23 @@ Examples of what is stated:
 ## Proved and assumed
 
 Creusot proves a contract against the function body unless the item is marked
-`#[trusted]`, in which case the contract is assumed.
+`#[trusted]`, in which case the contract is assumed. **No contract in errlanes
+is assumed:** every item that carries one is proved, and every `#[trusted]`
+item carries none.
 
 | Module | Status |
 |---|---|
-| `carrier` | Proved, except `fail_absorb` and `fail_into_fault` (they call `Into::into` on a generic lane payload, whose precondition Creusot cannot see) and the formatting helpers. This covers every `IntoLanes` impl, `?` into `Fault` and `Fail`, and all 19 profile-widening conversions for both carriers. |
+| `carrier` | Proved: every `IntoLanes` impl, `?` into `Fault` and `Fail` (including the shared bodies `fail_absorb` and `fail_into_fault`), and all 19 profile-widening conversions for both carriers. The formatting and recording helpers on `LaneRef` are trusted and carry no contract. |
 | `classify` | Proved. |
-| `result_ext` | Proved: the `narrow_rejected` and `narrow_denied` engines, `own_fault`, `own_fail`, and the `ResultExt` methods `narrow_rejected`, `narrow_transient`, `narrow_denied`, `rejected`, `narrow_rejected_with`, `map_rejected`, `into_fault`, `into_fail` and `classify`. Their bodies are a `match` rather than `Result::map_err`, for which Creusot has no specification. `map_rejected` and `narrow_rejected_with` require the precondition of the caller's closure. `ResultExt::lift` is trusted (it calls `Fail::lift`); `record` is trusted and carries no contract. |
-| `fail` | Proved: the `Lift` blanket, `map_rejected`, `rejected`, `narrow_transient`, `narrow_denied`, `narrow_rejected` and `into_fault`, for `Fail` and `Fault`. `Fail::lift` and `lift_with` are trusted (generic `Into::into` on a lane payload, as in `carrier`). The two `Display::fmt` methods are trusted and carry no contract. `map_rejected` requires the precondition of the caller's closure. |
+| `result_ext` | Proved: the `narrow_rejected` and `narrow_denied` engines, `own_fault`, `own_fail`, and the `ResultExt` methods `narrow_rejected`, `narrow_transient`, `narrow_denied`, `rejected`, `narrow_rejected_with`, `map_rejected`, `into_fault`, `into_fail` and `classify`. Their bodies are a `match` rather than `Result::map_err`, for which Creusot has no specification. `map_rejected` and `narrow_rejected_with` require the precondition of the caller's closure. `ResultExt::lift` is proved too. `record` is trusted and carries no contract. |
+| `fail` | Proved: the `Lift` blanket, `Fail::lift`, `lift_with`, `map_rejected`, `rejected`, `narrow_transient`, `narrow_denied`, `narrow_rejected` and `into_fault`, for `Fail` and `Fault`. `map_rejected` and `lift_with` require the precondition of the caller's closure. The two `Display::fmt` methods are trusted and carry no contract. |
 | `catalogue`, `lane`, `dynamic`, `profile`, `reshape`, `record`, `sqlx`, `serde_json`, `reqwest` | Trusted, with no contracts, so nothing is assumed about them. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). |
+
+The bounds that say a source's lanes fit the destination's profile are written
+`M::Denied: From<L::Denied>` (and likewise for `Transient` and `Fatal`), not
+`L::Denied: Into<M::Denied>`. The two accept the same lane types, but Creusot
+knows the contract of `From::from` on a generic type and not that of
+`Into::into`, so only the `From` form lets it prove the conversions.
 
 `creusot_models.rs` gives `Level`, `Lane`, `TransientKind`, `FatalKind` and
 `CodeInfo` a logical model. Their derived `PartialEq` / `Ord` do not type check
@@ -169,10 +177,9 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
 
 ## Limits
 
-- The contracts in trusted items are assumed. A wrong one would let a false
-  property be proved downstream. They were checked by mutation in the consumer
-  crates (a wrong lane or condition in each contract fails the proof), not
-  against the errlanes source.
+- The proofs rest on Creusot, Why3 and Alt-Ergo being sound, on Creusot's own
+  specifications of the standard library, and on the logical models in
+  `creusot_models.rs`. Trusted code is not checked for panics or overflow.
 - `Cargo.lock` lists `creusot-std` and `creusot-std-proc` (LGPL-2.1-or-later)
   for errlanes and for every crate that depends on it, because a lockfile
   covers every target. They are never compiled outside `cargo creusot`.

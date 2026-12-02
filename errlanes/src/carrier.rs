@@ -144,7 +144,6 @@ impl IntoLanes for Infallible {
 
 /// A fault-only value, as a `Fault<M>`. The shared body of every `?` into a
 /// `Fault`; the lane-subset bounds are what make it total.
-#[cfg_attr(creusot, trusted)]
 #[cfg_attr(creusot, ensures(match f {
     Fail::Rejected(_) => false,
     Fail::Denied(_) => exists<x: M::Denied> result == Fault::Denied(x),
@@ -153,9 +152,9 @@ impl IntoLanes for Infallible {
 }))]
 pub(crate) fn fail_into_fault<L: LaneProfile, M: LaneProfile>(f: Fail<Infallible, L>) -> Fault<M>
 where
-    L::Denied: Into<M::Denied>,
-    L::Transient: Into<M::Transient>,
-    L::Fatal: Into<M::Fatal>,
+    M::Denied: From<L::Denied>,
+    M::Transient: From<L::Transient>,
+    M::Fatal: From<L::Fatal>,
 {
     match f {
         Fail::Rejected(never) => match never {},
@@ -178,9 +177,9 @@ where
 impl<W: IntoLanes<Rejected = Infallible>, M: LaneProfile> From<W> for Fault<M>
 where
     W::Shape: kind::IntoFault,
-    <W::Lanes as LaneProfile>::Denied: Into<M::Denied>,
-    <W::Lanes as LaneProfile>::Transient: Into<M::Transient>,
-    <W::Lanes as LaneProfile>::Fatal: Into<M::Fatal>,
+    M::Denied: From<<W::Lanes as LaneProfile>::Denied>,
+    M::Transient: From<<W::Lanes as LaneProfile>::Transient>,
+    M::Fatal: From<<W::Lanes as LaneProfile>::Fatal>,
 {
     #[cfg_attr(creusot, ensures(exists<f: Fail<Infallible, W::Lanes>>
         W::into_lanes.postcondition((w,), f)
@@ -202,9 +201,9 @@ impl<W: IntoLanes, D: Lift<W::Rejected, Unmapped = Infallible>, M: LaneProfile> 
     for Fail<D, M>
 where
     W::Shape: kind::IntoFail,
-    <W::Lanes as LaneProfile>::Denied: Into<M::Denied>,
-    <W::Lanes as LaneProfile>::Transient: Into<M::Transient>,
-    <W::Lanes as LaneProfile>::Fatal: Into<M::Fatal>,
+    M::Denied: From<<W::Lanes as LaneProfile>::Denied>,
+    M::Transient: From<<W::Lanes as LaneProfile>::Transient>,
+    M::Fatal: From<<W::Lanes as LaneProfile>::Fatal>,
 {
     #[cfg_attr(creusot, ensures(exists<f: Fail<W::Rejected, W::Lanes>>
         W::into_lanes.postcondition((w,), f)
@@ -220,7 +219,6 @@ where
     }
 }
 
-#[cfg_attr(creusot, trusted)]
 #[cfg_attr(creusot, ensures(match f {
     Fail::Rejected(r) => exists<d: D>
         D::lift.postcondition((r,), Ok(d)) && result == Fail::Rejected(d),
@@ -232,9 +230,9 @@ fn fail_absorb<R, L: LaneProfile, D: Lift<R, Unmapped = Infallible>, M: LaneProf
     f: Fail<R, L>,
 ) -> Fail<D, M>
 where
-    L::Denied: Into<M::Denied>,
-    L::Transient: Into<M::Transient>,
-    L::Fatal: Into<M::Fatal>,
+    M::Denied: From<L::Denied>,
+    M::Transient: From<L::Transient>,
+    M::Fatal: From<L::Fatal>,
 {
     match f {
         Fail::Rejected(r) => match D::lift(r) {

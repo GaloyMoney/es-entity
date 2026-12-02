@@ -6,7 +6,7 @@
 
 #[cfg(creusot)]
 use creusot_std::{
-    macros::{ensures, requires, trusted},
+    macros::{ensures, requires},
     std::ops::{FnExt, FnOnceExt},
 };
 
@@ -185,7 +185,7 @@ pub trait ResultExt<T, E>: Sized {
         E: IntoLanes,
         E::Rejected: Rejection,
         P: Rejection + Lift<E::Rejected>,
-        <E::Lanes as LaneProfile>::Fatal: Into<Fatal>,
+        Fatal: From<<E::Lanes as LaneProfile>::Fatal>,
         P::Unmapped: UnmappedInto<Fatal>;
 
     /// Narrows away the `Rejected` lane: a rejection with no caller left to
@@ -437,13 +437,12 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
                 },
             },
     }))]
-    #[cfg_attr(creusot, trusted)]
     fn lift<P>(self) -> Result<T, Fail<P, <E::Lanes as LaneProfile>::WithFatal>>
     where
         E: IntoLanes,
         E::Rejected: Rejection,
         P: Rejection + Lift<E::Rejected>,
-        <E::Lanes as LaneProfile>::Fatal: Into<Fatal>,
+        Fatal: From<<E::Lanes as LaneProfile>::Fatal>,
         P::Unmapped: UnmappedInto<Fatal>,
     {
         match self {
@@ -646,7 +645,7 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
     }
 
     #[cfg(feature = "tracing")]
-    #[cfg_attr(creusot, trusted)]
+    #[cfg_attr(creusot, creusot_std::macros::trusted)]
     fn record(self) -> Self
     where
         E: Laned,
