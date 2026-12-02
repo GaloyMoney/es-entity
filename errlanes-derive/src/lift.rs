@@ -462,6 +462,7 @@ pub fn derive(input: &syn::DeriveInput) -> syn::Result<TokenStream> {
             ));
         }
     }
+    let creusot = creusot_opt_in(&input.attrs)?;
     let mut arms: Vec<Arm> = Vec::new();
     let mut unguarded: Vec<String> = Vec::new();
     for attr in enum_arms {
@@ -599,6 +600,27 @@ pub fn derive(input: &syn::DeriveInput) -> syn::Result<TokenStream> {
                  it cannot be combined with other arms or `unhandled = fatal`",
             ));
         }
+        // A contract can restate the generated `match` only when every arm
+        // just moves a case into a variant: a guard, `into`, `with` or `field`
+        // arm calls program code, which a specification cannot.
+        let spec = creusot
+            && own.iter().all(|arm| {
+                let Arm {
+                    mapping,
+                    whole_value,
+                    dest,
+                    ..
+                } = arm;
+                !whole_value
+                    && mapping.with.is_none()
+                    && mapping.field.is_none()
+                    && !mapping.into
+                    && mapping.when.is_none()
+                    && !mapping.case.leaf_is_braced()
+                    && dest.is_some_and(|variant| {
+                        !variant.attrs.iter().any(|a| a.path().is_ident("cfg"))
+                    })
+            });
         let mut tokens = Vec::new();
         for arm in own {
             let (cfg, arm_tokens) = match arm.dest {
@@ -619,6 +641,7 @@ pub fn derive(input: &syn::DeriveInput) -> syn::Result<TokenStream> {
             &source,
             registration.partial,
             &tokens,
+            spec,
         ));
     }
     let name = &input.ident;
@@ -903,23 +926,69 @@ fn variant_arm(
     })
 }
 
+/// Whether the type opts into Creusot contracts with a type-level
+/// `#[rejection(creusot)]`. The generated code then names `::creusot_std`
+/// (behind `cfg(creusot)`), so the consuming crate must depend on it; that is
+/// why this is opt-in rather than keyed on `cfg(creusot)` alone.
+pub(crate) fn creusot_opt_in(attrs: &[syn::Attribute]) -> syn::Result<bool> {
+    let mut opted_in = false;
+    for attr in attrs {
+        if !attr.path().is_ident("rejection") {
+            continue;
+        }
+        attr.parse_nested_meta(|meta| {
+            if meta.path.is_ident("creusot") {
+                opted_in = true;
+            } else if meta.input.peek(Token![=]) {
+                let _: syn::Expr = meta.value()?.parse()?;
+            }
+            Ok(())
+        })?;
+    }
+    Ok(opted_in)
+}
+
 fn conversion_impl(
     input: &syn::DeriveInput,
     source: &Path,
     partial: bool,
     arms: &[TokenStream],
+    spec: bool,
 ) -> TokenStream {
     let name = &input.ident;
     let (impl_generics, ty_generics, where_clause) = input.generics.split_for_impl();
+    // The contract restates the conversion: the result is what the `match`
+    // below produces. Creusot proves it against the body unless the impl sits
+    // in a `#[trusted]` module, where it is assumed.
+    let contract = |unhandled: Option<&syn::Ident>| {
+        if !spec {
+            return TokenStream::new();
+        }
+        match unhandled {
+            Some(unhandled) => quote! {
+                #[cfg_attr(creusot, ::creusot_std::macros::ensures(
+                    result == match source { #(#arms,)* #unhandled => Err(#unhandled) }
+                ))]
+            },
+            None => quote! {
+                #[cfg_attr(creusot, ::creusot_std::macros::ensures(
+                    ::core::result::Result::<Self, ::core::convert::Infallible>::Ok(result)
+                        == match source { #(#arms,)* }
+                ))]
+            },
+        }
+    };
     // Strict mode emits only `From`: errlanes' blanket `impl<X, P: From<X>>
     // Lift<X> for P` supplies the `Lift` view with `Unmapped = Infallible`,
     // so one call-site method (`lift`) covers strict and partial alike.
     // Emitting both here would collide with that blanket (E0119).
     if partial {
         let unhandled = syn::Ident::new("unhandled", source.span());
+        let contract = contract(Some(&unhandled));
         quote! {
             impl #impl_generics errlanes::Lift<#source> for #name #ty_generics #where_clause {
                 type Unmapped = #source;
+                #contract
                 fn lift(source: #source) -> Result<Self, Self::Unmapped> {
                     match source { #(#arms,)* #unhandled => Err(#unhandled) }
                 }
@@ -936,8 +1005,10 @@ fn conversion_impl(
             }
         }
     } else {
+        let contract = contract(None);
         quote! {
             impl #impl_generics From<#source> for #name #ty_generics #where_clause {
+                #contract
                 fn from(source: #source) -> Self {
                     let mapped: Result<Self, core::convert::Infallible> =
                         match source { #(#arms,)* };
@@ -1098,7 +1169,7 @@ fn derive_struct(input: &syn::DeriveInput, data: &syn::DataStruct) -> syn::Resul
     // No `..`: rustc checks the complete source payload, including missing
     // fields and shape/type mismatches. No fields are silently discarded.
     let arm = quote! { #case { #(#bindings),* } => Ok(Self { #(#assignments),* }) };
-    Ok(conversion_impl(input, &source, partial, &[arm]))
+    Ok(conversion_impl(input, &source, partial, &[arm], false))
 }
 
 /// A unit struct lifts a whole source value and drops it. Only the source

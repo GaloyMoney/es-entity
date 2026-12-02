@@ -505,6 +505,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "217698eaf96b4a3f0bc4f3662aaa55bdf913cd54d7204591faa790070c6d0853"
 
 [[package]]
+name = "creusot-std"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "3c258fc3bed45edeb0509fce569f66565cae19b583d24a827faaa4e1abe51d2b"
+dependencies = [
+ "creusot-std-proc",
+]
+
+[[package]]
+name = "creusot-std-proc"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "848b1d0c5b674f9eb80e144602ab64d8ddcef5033d60a07a5be112b1c931d029"
+dependencies = [
+ "pearlite-syn",
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
+ "uuid",
+]
+
+[[package]]
 name = "criterion"
 version = "0.8.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -745,6 +767,7 @@ name = "errlanes"
 version = "0.24.1-dev"
 dependencies = [
  "composition-consumer",
+ "creusot-std",
  "downstream",
  "errlanes-derive",
  "http",
@@ -759,6 +782,23 @@ dependencies = [
  "trybuild",
  "upstream",
  "zerocopy",
+]
+
+[[package]]
+name = "errlanes-creusot-facility"
+version = "0.24.1-dev"
+dependencies = [
+ "creusot-std",
+ "errlanes",
+ "errlanes-creusot-money",
+]
+
+[[package]]
+name = "errlanes-creusot-money"
+version = "0.24.1-dev"
+dependencies = [
+ "creusot-std",
+ "errlanes",
 ]
 
 [[package]]
@@ -1692,6 +1732,17 @@ dependencies = [
  "redox_syscall 0.9.5",
  "smallvec",
  "windows-link",
+]
+
+[[package]]
+name = "pearlite-syn"
+version = "0.15.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "ff7afb8267bb550980a04ce048a1f1592af3741fab76d1b364678696efbe2570"
+dependencies = [
+ "proc-macro2",
+ "quote",
+ "syn 2.0.119",
 ]
 
 [[package]]

@@ -30,6 +30,48 @@ struct RejectionInput {
     /// (`thiserror`, or by hand); errlanes emits neither.
     #[darling(default)]
     error: Option<Path>,
+    /// Opt into Creusot contracts for the generated code. Read by
+    /// `derive(Lift)` too. The generated code names `::creusot_std` behind
+    /// `cfg(creusot)`, so the consuming crate must depend on it.
+    #[darling(default)]
+    creusot: bool,
+}
+
+/// The derives on a generated code enum. Written as full paths so they stay
+/// unambiguous next to a glob import that brings its own `Clone` or
+/// `PartialEq` derive into scope (`creusot_std::prelude::*` does).
+struct CodeDerives;
+const CODE_DERIVES: CodeDerives = CodeDerives;
+impl quote::ToTokens for CodeDerives {
+    fn to_tokens(&self, tokens: &mut TokenStream) {
+        tokens.extend(quote! {
+            #[derive(
+                ::core::fmt::Debug,
+                ::core::clone::Clone,
+                ::core::marker::Copy,
+                ::core::cmp::PartialEq,
+                ::core::cmp::Eq,
+                ::core::hash::Hash,
+            )]
+        });
+    }
+}
+
+/// The logical model of a generated code enum is the value itself. Creusot's
+/// contract for `PartialEq::eq` is stated over this model, so the derived
+/// `PartialEq` does not type check without it.
+fn creusot_model(code_ident: &Ident) -> TokenStream {
+    quote! {
+        #[cfg(creusot)]
+        impl ::creusot_std::model::DeepModel for #code_ident {
+            type DeepModelTy = #code_ident;
+
+            #[::creusot_std::macros::logic(open)]
+            fn deep_model(self) -> #code_ident {
+                self
+            }
+        }
+    }
 }
 
 impl RejectionInput {
@@ -227,8 +269,11 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                 None
             };
 
+            if input.creusot {
+                out.extend(creusot_model(&code_ident));
+            }
             out.extend(quote! {
-                #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+                #CODE_DERIVES
                 pub enum #code_ident { #ident }
 
                 impl #code_ident {
@@ -647,8 +692,15 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
     // Private helper consts, named after the (unique-in-module) type.
     let parts_ident = quote::format_ident!("__errlanes_code_parts_{}", ident);
     let len_ident = quote::format_ident!("__errlanes_code_len_{}", ident);
+    let creusot_model = if input.creusot {
+        creusot_model(&code_ident)
+    } else {
+        TokenStream::new()
+    };
     let mut tokens = quote! {
-        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        #creusot_model
+
+        #CODE_DERIVES
         pub enum #code_ident {
             #(#code_variants),*
         }

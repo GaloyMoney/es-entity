@@ -1,0 +1,17 @@
+[package]
+name = "errlanes-creusot-facility"
+version = "0.24.1-dev"
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
+[dependencies]
+errlanes = { path = "../../..", features = ["derive"] }
+errlanes-creusot-money = { path = "../money" }
+
+# Only `cargo creusot` sets cfg(creusot); a normal build has no creusot-std.
+[target.'cfg(creusot)'.dependencies]
+creusot-std = "0.15.0"
+
+[lints.rust]
+unexpected_cfgs = { level = "warn", check-cfg = ['cfg(creusot)'] }

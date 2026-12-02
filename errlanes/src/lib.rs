@@ -7,27 +7,47 @@
 #![forbid(unsafe_code)]
 #![doc = include_str!("../README.md")]
 
+// Creusot (https://github.com/creusot-rs/creusot) contracts. `cfg(creusot)` is
+// set only by `cargo creusot`; in a normal build every `cfg_attr(creusot, ..)`
+// below vanishes and `creusot-std` is not a dependency. A module marked
+// `trusted` is skipped by the verifier: its contracts are assumed, not proved.
+// See `errlanes/VERIFICATION.md`.
+#[cfg(creusot)]
+use creusot_std::macros::trusted;
+
 mod carrier;
 mod classify;
+#[cfg(creusot)]
+mod creusot_models;
+#[cfg_attr(creusot, trusted)]
 mod dynamic;
+#[cfg_attr(creusot, trusted)]
 mod fail;
+#[cfg_attr(creusot, trusted)]
 mod lane;
+mod lanes_macro;
+#[cfg_attr(creusot, trusted)]
 pub mod profile;
+#[cfg_attr(creusot, trusted)]
 mod reshape;
 mod result_ext;
 pub use profile::{AllLanes, LaneProfile, NoLanes};
 pub use reshape::{Reshape, WithDenied, WithFatal, WithTransient, WithoutDenied, WithoutTransient};
 
 #[cfg(feature = "classify-sqlx")]
+#[cfg_attr(creusot, trusted)]
 pub mod sqlx;
 
 #[cfg(feature = "classify-serde-json")]
+#[cfg_attr(creusot, trusted)]
 pub mod serde_json;
 
 #[cfg(feature = "classify-reqwest")]
+#[cfg_attr(creusot, trusted)]
 pub mod reqwest;
 
 #[cfg(feature = "tracing")]
+#[cfg_attr(creusot, trusted)]
 mod record;
 
 pub use carrier::LaneRef;

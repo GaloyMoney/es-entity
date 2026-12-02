@@ -74,6 +74,7 @@ impl<R: Rejection> Classify for R {
     type Rejected = R;
     type Lanes = crate::profile::NoLanes;
 
+    #[cfg_attr(creusot, creusot_std::macros::ensures(result == Fail::Rejected(self)))]
     fn classify(self) -> Fail<R, Self::Lanes> {
         Fail::Rejected(self)
     }

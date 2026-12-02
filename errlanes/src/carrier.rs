@@ -8,6 +8,12 @@ use std::{
     fmt::{self, Debug},
 };
 
+#[cfg(creusot)]
+use creusot_std::{
+    macros::{ensures, trusted},
+    std::ops::FnExt,
+};
+
 use crate::{
     classify::Classify,
     fail::{Fail, Fault, Level, Lift, Rejection},
@@ -66,6 +72,7 @@ impl<W: Classify> IntoLanes for W {
     type Shape = kind::Source;
     type Rejected = W::Rejected;
     type Lanes = W::Lanes;
+    #[cfg_attr(creusot, ensures(W::classify.postcondition((self,), result)))]
     fn into_lanes(self) -> Fail<Self::Rejected, Self::Lanes> {
         self.classify()
     }
@@ -75,6 +82,11 @@ impl<L: LaneProfile> IntoLanes for Fault<L> {
     type Shape = kind::Fault;
     type Rejected = Infallible;
     type Lanes = L;
+    #[cfg_attr(creusot, ensures(match self {
+        Fault::Denied(d) => result == Fail::Denied(d),
+        Fault::Transient(t) => result == Fail::Transient(t),
+        Fault::Fatal(f) => result == Fail::Fatal(f),
+    }))]
     fn into_lanes(self) -> Fail<Infallible, L> {
         match self {
             Fault::Denied(d) => Fail::Denied(d),
@@ -88,6 +100,7 @@ impl<D, L: LaneProfile> IntoLanes for Fail<D, L> {
     type Shape = kind::Fail;
     type Rejected = D;
     type Lanes = L;
+    #[cfg_attr(creusot, ensures(result == self))]
     fn into_lanes(self) -> Fail<D, L> {
         self
     }
@@ -99,6 +112,7 @@ macro_rules! payload {
             type Shape = kind::Payload;
             type Rejected = Infallible;
             type Lanes = Profile<$d, $t, $f>;
+            #[cfg_attr(creusot, ensures(result == Fail::$variant(self)))]
             fn into_lanes(self) -> Fail<Infallible, Self::Lanes> {
                 Fail::$variant(self)
             }
@@ -129,6 +143,13 @@ impl IntoLanes for Infallible {
 
 /// A fault-only value, as a `Fault<M>`. The shared body of every `?` into a
 /// `Fault`; the lane-subset bounds are what make it total.
+#[cfg_attr(creusot, trusted)]
+#[cfg_attr(creusot, ensures(match f {
+    Fail::Rejected(_) => false,
+    Fail::Denied(_) => exists<x: M::Denied> result == Fault::Denied(x),
+    Fail::Transient(_) => exists<x: M::Transient> result == Fault::Transient(x),
+    Fail::Fatal(_) => exists<x: M::Fatal> result == Fault::Fatal(x),
+}))]
 pub(crate) fn fail_into_fault<L: LaneProfile, M: LaneProfile>(f: Fail<Infallible, L>) -> Fault<M>
 where
     L::Denied: Into<M::Denied>,
@@ -160,6 +181,14 @@ where
     <W::Lanes as LaneProfile>::Transient: Into<M::Transient>,
     <W::Lanes as LaneProfile>::Fatal: Into<M::Fatal>,
 {
+    #[cfg_attr(creusot, ensures(exists<f: Fail<Infallible, W::Lanes>>
+        W::into_lanes.postcondition((w,), f)
+        && match f {
+            Fail::Rejected(_) => false,
+            Fail::Denied(_) => exists<x: M::Denied> result == Fault::Denied(x),
+            Fail::Transient(_) => exists<x: M::Transient> result == Fault::Transient(x),
+            Fail::Fatal(_) => exists<x: M::Fatal> result == Fault::Fatal(x),
+        }))]
     fn from(w: W) -> Self {
         fail_into_fault(w.into_lanes())
     }
@@ -176,11 +205,28 @@ where
     <W::Lanes as LaneProfile>::Transient: Into<M::Transient>,
     <W::Lanes as LaneProfile>::Fatal: Into<M::Fatal>,
 {
+    #[cfg_attr(creusot, ensures(exists<f: Fail<W::Rejected, W::Lanes>>
+        W::into_lanes.postcondition((w,), f)
+        && match f {
+            Fail::Rejected(r) => exists<d: D>
+                D::lift.postcondition((r,), Ok(d)) && result == Fail::Rejected(d),
+            Fail::Denied(_) => exists<x: M::Denied> result == Fail::Denied(x),
+            Fail::Transient(_) => exists<x: M::Transient> result == Fail::Transient(x),
+            Fail::Fatal(_) => exists<x: M::Fatal> result == Fail::Fatal(x),
+        }))]
     fn from(w: W) -> Self {
         fail_absorb(w.into_lanes())
     }
 }
 
+#[cfg_attr(creusot, trusted)]
+#[cfg_attr(creusot, ensures(match f {
+    Fail::Rejected(r) => exists<d: D>
+        D::lift.postcondition((r,), Ok(d)) && result == Fail::Rejected(d),
+    Fail::Denied(_) => exists<x: M::Denied> result == Fail::Denied(x),
+    Fail::Transient(_) => exists<x: M::Transient> result == Fail::Transient(x),
+    Fail::Fatal(_) => exists<x: M::Fatal> result == Fail::Fatal(x),
+}))]
 fn fail_absorb<R, L: LaneProfile, D: Lift<R, Unmapped = Infallible>, M: LaneProfile>(
     f: Fail<R, L>,
 ) -> Fail<D, M>
@@ -206,6 +252,11 @@ where
 macro_rules! profile_inclusion {
     (($sd:literal,$st:literal,$sf:literal) => ($dd:literal,$dt:literal,$df:literal)) => {
         impl From<Fault<Profile<$sd, $st, $sf>>> for Fault<Profile<$dd, $dt, $df>> {
+            #[cfg_attr(creusot, ensures(match value {
+                Fault::Denied(_) => match result { Fault::Denied(_) => true, _ => false },
+                Fault::Transient(_) => match result { Fault::Transient(_) => true, _ => false },
+                Fault::Fatal(_) => match result { Fault::Fatal(_) => true, _ => false },
+            }))]
             #[allow(unreachable_code)]
             fn from(value: Fault<Profile<$sd, $st, $sf>>) -> Self {
                 match value {
@@ -216,6 +267,12 @@ macro_rules! profile_inclusion {
             }
         }
         impl<R> From<Fail<R, Profile<$sd, $st, $sf>>> for Fail<R, Profile<$dd, $dt, $df>> {
+            #[cfg_attr(creusot, ensures(match value {
+                Fail::Rejected(r) => result == Fail::Rejected(r),
+                Fail::Denied(_) => match result { Fail::Denied(_) => true, _ => false },
+                Fail::Transient(_) => match result { Fail::Transient(_) => true, _ => false },
+                Fail::Fatal(_) => match result { Fail::Fatal(_) => true, _ => false },
+            }))]
             #[allow(unreachable_code)]
             fn from(value: Fail<R, Profile<$sd, $st, $sf>>) -> Self {
                 match value {
@@ -302,6 +359,7 @@ impl<R> Clone for LaneRef<'_, R> {
 impl<R> Copy for LaneRef<'_, R> {}
 
 impl<R: Debug> Debug for LaneRef<'_, R> {
+    #[cfg_attr(creusot, trusted)]
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             LaneRef::Rejected(r) => f.debug_tuple("Rejected").field(r).finish(),
@@ -330,6 +388,7 @@ impl<R: LaneRejected> LaneRef<'_, R> {
     /// `source()` chain joined with `": "`. `Denied`: its `Display`.
     /// `Rejected`: the rejection's `code`, never its message (display
     /// discipline — a rejection's message may embed caller-supplied input).
+    #[cfg_attr(creusot, trusted)]
     pub fn message(&self) -> String {
         match self {
             LaneRef::Rejected(d) => d.code_string(),
@@ -351,12 +410,14 @@ impl<R: LaneRejected> LaneRef<'_, R> {
 
     /// Records this lane onto `span`. See [`crate::FIELDS`].
     #[cfg(feature = "tracing")]
+    #[cfg_attr(creusot, trusted)]
     pub(crate) fn record(&self, span: &tracing::Span) {
         crate::record::record_lanes(span, *self);
     }
 
     /// Emits this lane as an event at its own level. See [`crate::emit`].
     #[cfg(feature = "tracing")]
+    #[cfg_attr(creusot, trusted)]
     pub(crate) fn emit(&self) {
         crate::record::emit_lanes(*self);
     }
@@ -373,9 +434,11 @@ pub trait LaneRejected {
 }
 
 impl<R: Rejection> LaneRejected for R {
+    #[cfg_attr(creusot, trusted)]
     fn code_string(&self) -> String {
         self.code().to_string()
     }
+    #[cfg_attr(creusot, trusted)]
     fn code_str(&self) -> &'static str {
         Into::<&'static str>::into(self.code())
     }

@@ -1,0 +1,176 @@
+# Creusot contracts for errlanes
+
+errlanes carries contracts for the [Creusot](https://github.com/creusot-rs/creusot)
+verifier (v0.15.0). They let a crate that uses errlanes prove, for every input,
+which lane a failure ends in and which rejection it carries, across `?`,
+`.lift()`, `narrow_rejected()` and the other conversions.
+
+Nothing here affects a normal build. `cfg(creusot)` is set only by
+`cargo creusot`; without it every contract attribute disappears and
+`creusot-std` is not compiled or linked.
+
+## What a contract says
+
+A contract speaks about the **lane** of a value and, in the `Rejected` lane,
+about the **rejection**. It never speaks about the payload of a fault: `Denied`,
+`Transient` and `Fatal` hold private fields and boxed errors.
+
+Examples of what is stated:
+
+- A bare rejection enters the lanes as `Rejected` (`Classify`, `IntoLanes`).
+- `?` into a `Fail` keeps a rejection in `Rejected`, lifted through `Lift`, and
+  keeps a fault in its lane.
+- `?` between profiles (`Fail<R, lanes!(Fatal)>` into
+  `Fail<R, lanes!(Transient, Fatal)>`) leaves the rejection unchanged and keeps
+  each fault in its lane.
+- `.lift()`: a mapped rejection stays `Rejected`, an unmapped one becomes
+  `Fatal`, a fault never becomes a rejection.
+- `narrow_rejected()`: a rejection becomes `Fatal`; faults keep their lane.
+- `narrow_transient()` / `narrow_denied()`: that lane becomes `Fatal`; the
+  others are unchanged.
+- `rejected()`, `map_rejected()`, `into_fault()`, `into_fail()`, `classify()`,
+  `narrow_rejected_with()`.
+
+## Proved and assumed
+
+Creusot proves a contract against the function body unless the item is marked
+`#[trusted]`, in which case the contract is assumed.
+
+| Module | Status |
+|---|---|
+| `carrier` | Proved, except `fail_absorb` and `fail_into_fault` (they call `Into::into` on a generic lane payload, whose precondition Creusot cannot see) and the formatting helpers. This covers every `IntoLanes` impl, `?` into `Fault` and `Fail`, and all 19 profile-widening conversions for both carriers. |
+| `classify` | Proved. |
+| `result_ext` | The `narrow_rejected` and `narrow_denied` engines, `own_fault` and `own_fail` are proved. The eleven `ResultExt` methods on `Result` are trusted: they go through `Result::map_err` with a trait method as the closure. |
+| `fail` | Trusted as a module (it holds `Display`, `Error` and the code catalogue). The contracts on the `Lift` blanket, `Fail::lift`, `lift_with`, `map_rejected`, `rejected`, `narrow_*` and `into_fault` are assumed. Each restates a `match` of four arms or fewer. |
+| `lane`, `dynamic`, `profile`, `reshape`, `record`, `sqlx`, `serde_json`, `reqwest` | Trusted, with no contracts. `profile` has to be: Creusot rejects `LaneProfile` as a recursive trait (its associated types are bounded by `LaneProfile`). |
+
+`creusot_models.rs` gives `Level`, `Lane`, `TransientKind`, `FatalKind` and
+`CodeInfo` a logical model. Their derived `PartialEq` / `Ord` do not type check
+under Creusot without one.
+
+The `lanes!` macro lives in `lanes_macro.rs`, outside `profile`: an attribute
+macro on a module makes a `#[macro_export]` macro inside it unreachable through
+`crate::`.
+
+## Running it
+
+```sh
+nix develop .#creusot -c cargo creusot            # prove, updating why3find.proofs/
+nix develop .#creusot -c cargo creusot --replay   # check the committed proofs only
+```
+
+`cargo creusot` works on the packages listed under
+`[workspace.metadata.creusot] default-members` in the root `Cargo.toml`:
+`errlanes` and the two consumer test crates. The rest of the workspace is not
+touched.
+
+Files at the repository root:
+
+- `why3find.json`: prover configuration. Alt-Ergo is the only prover: it
+  closes every goal, and a single prover keeps the check quick and the same on
+  every machine. The `profile` entry records how fast the machine that wrote
+  the proofs was, so another machine can scale the time limits.
+- `why3find.proofs/`: one certificate per proved function, committed. A full
+  run rewrites some of them; `--replay` does not.
+- `verif/`, `_creusot_erasure/`, `.why3find/`, `target/creusot/`: generated,
+  ignored.
+
+To see the failing goals of an unproved function:
+
+```sh
+nix develop .#creusot -c cargo creusot --why3find-arg=-X
+```
+
+`cargo creusot` rewrites `Cargo.lock` (it replaces `creusot-std` with its own
+copy). Restore it with `git checkout Cargo.lock` before committing.
+
+`nix flake check` runs the `errlanes-creusot` check, which replays the
+committed proofs, so CI fails if a change breaks a contract or leaves a
+certificate out of date. The check builds from the vendored lockfile with no
+network access and writes only inside its build directory. After changing a
+contract, or code a contract is proved against, run `cargo creusot` and commit
+the updated `why3find.proofs/`.
+
+## Using the contracts from another crate
+
+The consumer test crates under `errlanes/tests/creusot/` are a working example:
+`money` returns a rejection from a contract-carrying function, and `facility`
+propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
+`narrow_rejected()`, a partial lift and lane widening.
+
+1. Depend on `creusot-std` for verification only:
+
+   ```toml
+   [target.'cfg(creusot)'.dependencies]
+   creusot-std = "0.15.0"
+
+   [lints.rust]
+   unexpected_cfgs = { level = "warn", check-cfg = ['cfg(creusot)'] }
+   ```
+
+2. Write contracts as `#[cfg_attr(creusot, ensures(...))]`, and import the
+   macros by name behind `#[cfg(creusot)]`:
+
+   ```rust
+   #[cfg(creusot)]
+   use creusot_std::macros::ensures;
+
+   #[cfg_attr(creusot, ensures(match result {
+       Ok(t) => t.units@ == a.units@ + b.units@,
+       Err(Fail::Rejected(FacilityRejection::TotalOverflow)) => a.units@ + b.units@ > u128::MAX@,
+       Err(_) => false,
+   }))]
+   pub fn total(a: Money, b: Money) -> Result<Money, Fail<FacilityRejection, lanes!(Fatal)>> {
+       Ok(checked_add(a, b)?)
+   }
+   ```
+
+3. Put rejection types in their own module and mark it trusted, and opt each
+   type into contracts:
+
+   ```rust
+   #[cfg_attr(creusot, creusot_std::macros::trusted)]
+   mod rejection;
+   ```
+
+   ```rust
+   #[derive(Debug, errlanes::Rejection, errlanes::Lift)]
+   #[rejection(creusot)]
+   #[lift(MoneyRejection)]
+   pub enum FacilityRejection { /* ... */ }
+   ```
+
+   `#[rejection(creusot)]` makes the derives emit, behind `cfg(creusot)`:
+
+   - a logical model for the generated `*Code` enum;
+   - a contract on each generated `From` (total lift, `compose`) and `Lift`
+     (partial lift) whose arms only move a case into a variant. The contract
+     restates the generated `match`, so a caller knows which variant comes out.
+     Arms that use `when`, `into`, `with`, `field` or a braced leaf get no
+     contract.
+
+   It is opt-in because the generated code names `::creusot_std`, which only a
+   crate that depends on it can resolve.
+
+   The module has to be trusted because Creusot cannot translate everything
+   `derive(Rejection)` generates (the code catalogue consts, `Hash`, `Display`).
+   The contracts on the generated conversions are therefore assumed, not proved.
+
+4. Creusot does not support `async fn`. Keep IO in an async shell (in a trusted
+   module) and pass its results to a synchronous function that carries the
+   contract. `errlanes/tests/creusot/facility/src/service.rs` shows the shape.
+
+## Limits
+
+- The contracts in trusted items are assumed. A wrong one would let a false
+  property be proved downstream. They were checked by mutation in the consumer
+  crates (a wrong lane or condition in each contract fails the proof), not
+  against the errlanes source.
+- `Cargo.lock` lists `creusot-std` and `creusot-std-proc` (LGPL-2.1-or-later)
+  for errlanes and for every crate that depends on it, because a lockfile
+  covers every target. They are never compiled outside `cargo creusot`.
+  `cargo deny` with a `[graph] targets` list does not see them.
+- `creusot-std` in `errlanes/Cargo.toml`, the `creusot` flake input and the
+  consumer's `creusot-std` must be the same version.
+- Not covered: `Classify` wrappers for foreign errors (`derive(Classify)`),
+  `retry`, `record`, and anything `async`.

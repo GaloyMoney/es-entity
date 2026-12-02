@@ -1,3 +1,9 @@
+#[cfg(creusot)]
+use creusot_std::{
+    macros::ensures,
+    std::ops::{FnExt, FnOnceExt},
+};
+
 use std::{error::Error, fmt};
 
 use crate::profile::{AllLanes, LaneProfile, NarrowDenied, NarrowTransient};
@@ -220,6 +226,9 @@ pub trait Lift<X>: Sized {
 /// else, by `RejectedSlot`'s own two impls).
 impl<X: Rejection, P: From<X>> Lift<X> for P {
     type Unmapped = core::convert::Infallible;
+    #[cfg_attr(creusot, ensures(
+        exists<p: P> P::from.postcondition((x,), p) && result == Ok(p)
+    ))]
     fn lift(x: X) -> Result<Self, Self::Unmapped> {
         Ok(P::from(x))
     }
@@ -303,6 +312,11 @@ impl<L: LaneProfile> Fault<L> {
     /// transient slot disabled. `attempts` is what the retry loop counted; an
     /// exhausted transient becomes `Fatal(Exhausted)` with the last transient
     /// as its source.
+    #[cfg_attr(creusot, ensures(match self {
+        Fault::Denied(d) => result == Fault::Denied(d),
+        Fault::Transient(_) => match result { Fault::Fatal(_) => true, _ => false },
+        Fault::Fatal(f) => result == Fault::Fatal(f),
+    }))]
     pub fn narrow_transient(self, attempts: u32) -> Fault<crate::profile::WithoutTransient<L>>
     where
         L::Transient: NarrowTransient<L::Fatal>,
@@ -317,6 +331,11 @@ impl<L: LaneProfile> Fault<L> {
     /// Narrows away the `Denied` lane: a denial at a boundary with no
     /// subject (code running as the system) becomes `Fatal(Denied)` with
     /// the `Denied` as its source.
+    #[cfg_attr(creusot, ensures(match self {
+        Fault::Denied(_) => match result { Fault::Fatal(_) => true, _ => false },
+        Fault::Transient(t) => result == Fault::Transient(t),
+        Fault::Fatal(f) => result == Fault::Fatal(f),
+    }))]
     pub fn narrow_denied(self) -> Fault<crate::profile::WithoutDenied<L>>
     where
         L::Denied: NarrowDenied<L::Fatal>,
@@ -438,6 +457,12 @@ impl<L: LaneProfile> Fail<core::convert::Infallible, L> {
     /// let fail: Fail<Nope, lanes!(Fatal)> = Fail::Rejected(Nope);
     /// let _ = fail.into_fault();
     /// ```
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(_) => false,
+        Fail::Denied(d) => result == Fault::Denied(d),
+        Fail::Transient(t) => result == Fault::Transient(t),
+        Fail::Fatal(f) => result == Fault::Fatal(f),
+    }))]
     pub fn into_fault(self) -> Fault<L> {
         crate::carrier::fail_into_fault(self)
     }
@@ -502,6 +527,17 @@ impl<D, L: LaneProfile> Fail<D, L> {
     /// as their source — which is why a partial mapping requires the
     /// destination to admit `Fatal`. The strict/partial choice is declared
     /// once on the destination enum; the call site does not repeat it.
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(d) => exists<l: Result<P, P::Unmapped>>
+            P::lift.postcondition((d,), l)
+            && match l {
+                Ok(p) => result == Fail::Rejected(p),
+                Err(_) => match result { Fail::Fatal(_) => true, _ => false },
+            },
+        Fail::Denied(_) => match result { Fail::Denied(_) => true, _ => false },
+        Fail::Transient(_) => match result { Fail::Transient(_) => true, _ => false },
+        Fail::Fatal(_) => match result { Fail::Fatal(_) => true, _ => false },
+    }))]
     pub fn lift<P: Lift<D>, M: LaneProfile>(self) -> Fail<P, M>
     where
         L::Denied: Into<M::Denied>,
@@ -520,6 +556,17 @@ impl<D, L: LaneProfile> Fail<D, L> {
         }
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(d) => exists<l: Result<P, Fatal>>
+            f.postcondition_once((d,), l)
+            && match l {
+                Ok(p) => result == Fail::Rejected(p),
+                Err(e) => result == Fail::Fatal(e),
+            },
+        Fail::Denied(_) => match result { Fail::Denied(_) => true, _ => false },
+        Fail::Transient(_) => match result { Fail::Transient(_) => true, _ => false },
+        Fail::Fatal(_) => match result { Fail::Fatal(_) => true, _ => false },
+    }))]
     pub fn lift_with<P, M: LaneProfile<Fatal = Fatal>>(
         self,
         f: impl FnOnce(D) -> Result<P, Fatal>,
@@ -540,6 +587,13 @@ impl<D, L: LaneProfile> Fail<D, L> {
         }
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(d) => exists<d2: D2>
+            f.postcondition_once((d,), d2) && result == Fail::Rejected(d2),
+        Fail::Denied(d) => result == Fail::Denied(d),
+        Fail::Transient(t) => result == Fail::Transient(t),
+        Fail::Fatal(x) => result == Fail::Fatal(x),
+    }))]
     pub fn map_rejected<D2>(self, f: impl FnOnce(D) -> D2) -> Fail<D2, L> {
         match self {
             Fail::Rejected(d) => Fail::Rejected(f(d)),
@@ -552,6 +606,12 @@ impl<D, L: LaneProfile> Fail<D, L> {
     /// Narrows to the domain outcome, or the non-domain fault. `let d =
     /// e.rejected()?;` propagates the fault into any enclosing `Fail<_, L>` via
     /// the blanket `From<Fault<L>>`.
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(d) => result == Ok(d),
+        Fail::Denied(d) => result == Err(Fault::Denied(d)),
+        Fail::Transient(t) => result == Err(Fault::Transient(t)),
+        Fail::Fatal(f) => result == Err(Fault::Fatal(f)),
+    }))]
     pub fn rejected(self) -> Result<D, Fault<L>> {
         match self {
             Fail::Rejected(d) => Ok(d),
@@ -598,6 +658,12 @@ impl<D, L: LaneProfile> Fail<D, L> {
     /// with its transient slot disabled. An exhausted transient becomes
     /// `Fatal(Exhausted)`, carrying `attempts` and the last transient as its
     /// source.
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(d) => result == Fail::Rejected(d),
+        Fail::Denied(d) => result == Fail::Denied(d),
+        Fail::Transient(_) => match result { Fail::Fatal(_) => true, _ => false },
+        Fail::Fatal(f) => result == Fail::Fatal(f),
+    }))]
     pub fn narrow_transient(self, attempts: u32) -> Fail<D, crate::profile::WithoutTransient<L>>
     where
         L::Transient: NarrowTransient<L::Fatal>,
@@ -613,6 +679,12 @@ impl<D, L: LaneProfile> Fail<D, L> {
     /// Narrows away the `Denied` lane: a denial at a boundary with no
     /// subject (code running as the system) becomes `Fatal(Denied)` with
     /// the `Denied` as its source.
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(d) => result == Fail::Rejected(d),
+        Fail::Denied(_) => match result { Fail::Fatal(_) => true, _ => false },
+        Fail::Transient(t) => result == Fail::Transient(t),
+        Fail::Fatal(f) => result == Fail::Fatal(f),
+    }))]
     pub fn narrow_denied(self) -> Fail<D, crate::profile::WithoutDenied<L>>
     where
         L::Denied: NarrowDenied<L::Fatal>,
@@ -634,6 +706,12 @@ impl<D, L: LaneProfile> Fail<D, L> {
     /// discipline `Rejection` documents everywhere else), so `source()`
     /// still returns it for a handler or test to `downcast_ref`, but
     /// `message_chain` must not walk into it.
+    #[cfg_attr(creusot, ensures(match self {
+        Fail::Rejected(_) => match result { Fault::Fatal(_) => true, _ => false },
+        Fail::Denied(d) => result == Fault::Denied(d),
+        Fail::Transient(t) => result == Fault::Transient(t),
+        Fail::Fatal(f) => result == Fault::Fatal(f),
+    }))]
     pub fn narrow_rejected(self) -> Fault<L>
     where
         D: Rejection,
@@ -752,6 +830,9 @@ where
         self.lanes().level()
     }
 
+    #[cfg_attr(creusot, ensures(
+        Fail::<D, L>::narrow_transient.postcondition((self, attempts), result)
+    ))]
     fn narrow_transient(self, attempts: u32) -> Self::WithoutTransient {
         Fail::narrow_transient(self, attempts)
     }
@@ -785,6 +866,9 @@ where
         self.lanes().level()
     }
 
+    #[cfg_attr(creusot, ensures(
+        Fault::<L>::narrow_transient.postcondition((self, attempts), result)
+    ))]
     fn narrow_transient(self, attempts: u32) -> Self::WithoutTransient {
         Fault::narrow_transient(self, attempts)
     }

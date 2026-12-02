@@ -4,6 +4,12 @@
 //! relocate a `Result`'s error, so they live on one blanket-implemented trait
 //! rather than one import per verb.
 
+#[cfg(creusot)]
+use creusot_std::{
+    macros::{ensures, trusted},
+    std::ops::{FnExt, FnOnceExt},
+};
+
 use std::convert::Infallible;
 
 use crate::{
@@ -45,6 +51,9 @@ where
     S::Shape: NarrowRejectedBy<S>,
 {
     type Narrowed = <S::Shape as NarrowRejectedBy<S>>::Narrowed;
+    #[cfg_attr(creusot, ensures(
+        <S::Shape as NarrowRejectedBy<S>>::narrow.postcondition((self,), result)
+    ))]
     fn narrow_rejected(self) -> Self::Narrowed {
         <S::Shape as NarrowRejectedBy<S>>::narrow(self)
     }
@@ -58,6 +67,7 @@ pub trait NarrowRejectedBy<S> {
 
 impl<D: Rejection, L: LaneProfile<Fatal = Fatal>> NarrowRejectedBy<Fail<D, L>> for kind::Fail {
     type Narrowed = Fault<L>;
+    #[cfg_attr(creusot, ensures(Fail::<D, L>::narrow_rejected.postcondition((s,), result)))]
     fn narrow(s: Fail<D, L>) -> Fault<L> {
         Fail::narrow_rejected(s)
     }
@@ -102,6 +112,7 @@ where
     L::Denied: NarrowDenied<L::Fatal>,
 {
     type Narrowed = Fail<D, WithoutDenied<L>>;
+    #[cfg_attr(creusot, ensures(Fail::<D, L>::narrow_denied.postcondition((self,), result)))]
     fn narrow_denied(self) -> Self::Narrowed {
         Fail::narrow_denied(self)
     }
@@ -113,6 +124,7 @@ where
     L::Denied: NarrowDenied<L::Fatal>,
 {
     type Narrowed = Fault<WithoutDenied<L>>;
+    #[cfg_attr(creusot, ensures(Fault::<L>::narrow_denied.postcondition((self,), result)))]
     fn narrow_denied(self) -> Self::Narrowed {
         Fault::narrow_denied(self)
     }
@@ -128,6 +140,14 @@ pub trait FaultSource: IntoLanes {
     fn own_fault(self) -> Fault<Self::Lanes>;
 }
 impl<W: IntoLanes<Rejected = Infallible>> FaultSource for W {
+    #[cfg_attr(creusot, ensures(exists<f: Fail<Infallible, W::Lanes>>
+        W::into_lanes.postcondition((self,), f)
+        && match f {
+            Fail::Rejected(_) => false,
+            Fail::Denied(_) => match result { Fault::Denied(_) => true, _ => false },
+            Fail::Transient(_) => match result { Fault::Transient(_) => true, _ => false },
+            Fail::Fatal(_) => match result { Fault::Fatal(_) => true, _ => false },
+        }))]
     fn own_fault(self) -> Fault<Self::Lanes> {
         fail_into_fault(self.into_lanes())
     }
@@ -146,6 +166,7 @@ impl<W: IntoLanes> FailSource for W
 where
     W::Rejected: Rejection,
 {
+    #[cfg_attr(creusot, ensures(W::into_lanes.postcondition((self,), result)))]
     fn own_fail(self) -> Fail<Self::Rejected, Self::Lanes> {
         self.into_lanes()
     }
@@ -381,6 +402,37 @@ pub trait ResultExt<T, E>: Sized {
 }
 
 impl<T, E> ResultExt<T, E> for Result<T, E> {
+    // A mapped rejection stays `Rejected`, an unmapped one becomes `Fatal`,
+    // and a fault never becomes a rejection.
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<f: Fail<E::Rejected, E::Lanes>>
+            E::into_lanes.postcondition((e,), f)
+            && match f {
+                Fail::Rejected(r) => exists<l: Result<P, P::Unmapped>>
+                    P::lift.postcondition((r,), l)
+                    && match l {
+                        Ok(p) => result == Err(Fail::Rejected(p)),
+                        Err(_) => match result {
+                            Err(Fail::Fatal(_)) => true,
+                            _ => false,
+                        },
+                    },
+                Fail::Denied(_) => match result {
+                    Err(Fail::Denied(_)) => true,
+                    _ => false,
+                },
+                Fail::Transient(_) => match result {
+                    Err(Fail::Transient(_)) => true,
+                    _ => false,
+                },
+                Fail::Fatal(_) => match result {
+                    Err(Fail::Fatal(_)) => true,
+                    _ => false,
+                },
+            },
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn lift<P>(self) -> Result<T, Fail<P, <E::Lanes as LaneProfile>::WithFatal>>
     where
         E: IntoLanes,
@@ -392,6 +444,12 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         self.map_err(|e| e.into_lanes().lift())
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<n: E::Narrowed>
+            E::narrow_rejected.postcondition((e,), n) && result == Err(n),
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn narrow_rejected(self) -> Result<T, E::Narrowed>
     where
         E: NarrowRejectedLane,
@@ -399,6 +457,12 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         self.map_err(NarrowRejectedLane::narrow_rejected)
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<n: E::WithoutTransient>
+            E::narrow_transient.postcondition((e, attempts), n) && result == Err(n),
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn narrow_transient(self, attempts: u32) -> Result<T, E::WithoutTransient>
     where
         E: Laned,
@@ -406,6 +470,12 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         self.map_err(|e| e.narrow_transient(attempts))
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<n: E::Narrowed>
+            E::narrow_denied.postcondition((e,), n) && result == Err(n),
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn narrow_denied(self) -> Result<T, E::Narrowed>
     where
         E: NarrowDeniedLane,
@@ -413,6 +483,19 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         self.map_err(NarrowDeniedLane::narrow_denied)
     }
 
+    // The rejection is handed back as a value; a fault keeps its lane.
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(Ok(t)),
+        Err(e) => exists<f: Fail<E::Rejected, E::Lanes>>
+            E::into_lanes.postcondition((e,), f)
+            && match f {
+                Fail::Rejected(r) => result == Ok(Err(r)),
+                Fail::Denied(d) => result == Err(Fault::Denied(d)),
+                Fail::Transient(t) => result == Err(Fault::Transient(t)),
+                Fail::Fatal(x) => result == Err(Fault::Fatal(x)),
+            },
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn rejected(self) -> Result<Result<T, E::Rejected>, Fault<E::Lanes>>
     where
         E: IntoLanes,
@@ -424,6 +507,28 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         }
     }
 
+    // A rejection the closure recovers is `Ok`; one it hands back becomes
+    // `Fatal`; a fault keeps its lane.
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<f: Fail<E::Rejected, E::Lanes>>
+            E::into_lanes.postcondition((e,), f)
+            && match f {
+                Fail::Rejected(r) => exists<o: Result<T, E::Rejected>>
+                    on_rejected.postcondition_once((r,), o)
+                    && match o {
+                        Ok(t) => result == Ok(t),
+                        Err(_) => match result {
+                            Err(Fault::Fatal(_)) => true,
+                            _ => false,
+                        },
+                    },
+                Fail::Denied(d) => result == Err(Fault::Denied(d)),
+                Fail::Transient(t) => result == Err(Fault::Transient(t)),
+                Fail::Fatal(x) => result == Err(Fault::Fatal(x)),
+            },
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn narrow_rejected_with(
         self,
         on_rejected: impl FnOnce(E::Rejected) -> Result<T, E::Rejected>,
@@ -443,6 +548,19 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         }
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<l: Fail<E::Rejected, E::Lanes>>
+            E::into_lanes.postcondition((e,), l)
+            && match l {
+                Fail::Rejected(r) => exists<d2: D2>
+                    f.postcondition_once((r,), d2) && result == Err(Fail::Rejected(d2)),
+                Fail::Denied(d) => result == Err(Fail::Denied(d)),
+                Fail::Transient(t) => result == Err(Fail::Transient(t)),
+                Fail::Fatal(x) => result == Err(Fail::Fatal(x)),
+            },
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn map_rejected<D2>(self, f: impl FnOnce(E::Rejected) -> D2) -> Result<T, Fail<D2, E::Lanes>>
     where
         E: IntoLanes,
@@ -451,6 +569,12 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         self.map_err(|e| e.into_lanes().map_rejected(f))
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<n: Fault<E::Lanes>>
+            E::own_fault.postcondition((e,), n) && result == Err(n),
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn into_fault(self) -> Result<T, Fault<E::Lanes>>
     where
         E: FaultSource,
@@ -458,6 +582,12 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         self.map_err(FaultSource::own_fault)
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<n: Fail<E::Rejected, E::Lanes>>
+            E::own_fail.postcondition((e,), n) && result == Err(n),
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn into_fail(self) -> Result<T, Fail<E::Rejected, E::Lanes>>
     where
         E: FailSource,
@@ -465,11 +595,17 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
         self.map_err(FailSource::own_fail)
     }
 
+    #[cfg_attr(creusot, ensures(match self {
+        Ok(t) => result == Ok(t),
+        Err(e) => exists<w: W> W::from.postcondition((e,), w) && result == Err(w),
+    }))]
+    #[cfg_attr(creusot, trusted)]
     fn classify<W: Classify + From<E>>(self) -> Result<T, W> {
         self.map_err(W::from)
     }
 
     #[cfg(feature = "tracing")]
+    #[cfg_attr(creusot, trusted)]
     fn record(self) -> Self
     where
         E: Laned,

@@ -26,3 +26,9 @@ book/book/
 # and the build dir (covered by global `target/`) are ignored.
 fuzz/artifacts/
 fuzz/corpus/
+
+# Creusot (errlanes/VERIFICATION.md): generated Why3 files and caches.
+# why3find.proofs/ holds the proof certificates and is committed.
+verif/
+_creusot_erasure/
+.why3find/

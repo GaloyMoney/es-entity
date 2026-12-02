@@ -1,0 +1,9 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "refines": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_into_lanes_E": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}
