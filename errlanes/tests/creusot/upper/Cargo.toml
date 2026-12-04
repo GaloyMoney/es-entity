@@ -1,6 +1,6 @@
 [package]
 name = "errlanes-creusot-upper"
-version = "0.24.2"
+version = "0.24.3-dev"
 edition = "2024"
 license = "Apache-2.0"
 publish = false
