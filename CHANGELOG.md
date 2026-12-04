@@ -1,3 +1,15 @@
+# [cala release v0.24.2](https://github.com/GaloyMoney/cala/releases/tag/0.24.2)
+
+
+
+### Bug Fixes
+
+- Fmt
+
+### Features
+
+- Add a Creusot contract to the From of #[rejection(from)] (#318)
+
 # [cala release v0.24.1](https://github.com/GaloyMoney/cala/releases/tag/0.24.1)
 
 
