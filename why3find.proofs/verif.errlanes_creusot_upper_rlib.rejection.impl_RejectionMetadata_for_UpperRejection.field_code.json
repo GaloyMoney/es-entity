@@ -1,0 +1,9 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_field_code_LowerRejection": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_field_code_UpperRejection": { "prover": "alt-ergo", "time": 0.008 }
+    }
+  }
+}

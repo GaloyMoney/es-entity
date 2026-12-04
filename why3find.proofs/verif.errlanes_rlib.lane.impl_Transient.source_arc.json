@@ -1,0 +1,12 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_as_ref_Arc_dyn_Error_Global": {
+        "prover": "alt-ergo",
+        "time": 0.006
+      },
+      "vc_source_arc": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}

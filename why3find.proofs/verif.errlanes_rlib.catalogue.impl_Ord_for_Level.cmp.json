@@ -1,0 +1,10 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_cmp_Level": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_cmp_u8": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_rank": { "prover": "alt-ergo", "time": 0.005 }
+    }
+  }
+}

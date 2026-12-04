@@ -1,0 +1,23 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_branch_Result_Tagged_Fail_UpperRejection_Profile": {
+        "prover": "alt-ergo",
+        "time": 0.011
+      },
+      "vc_elim_Break": { "prover": "alt-ergo", "time": 0.011 },
+      "vc_elim_Continue": { "prover": "alt-ergo", "time": 0.015 },
+      "vc_from_Fail_UpperRejection_Profile": {
+        "prover": "alt-ergo",
+        "time": 0.009
+      },
+      "vc_from_residual_Result_Tagged_Fail_UpperRejection_Profile": {
+        "prover": "alt-ergo",
+        "time": 0.009
+      },
+      "vc_sum_fail": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_sum_wide": { "prover": "alt-ergo", "time": 0.077 }
+    }
+  }
+}

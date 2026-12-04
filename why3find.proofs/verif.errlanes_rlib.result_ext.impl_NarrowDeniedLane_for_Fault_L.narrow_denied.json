@@ -1,0 +1,9 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_narrow_denied_Fault_L": { "prover": "alt-ergo", "time": 0.012 },
+      "vc_narrow_denied_L": { "prover": "alt-ergo", "time": 0.005 }
+    }
+  }
+}

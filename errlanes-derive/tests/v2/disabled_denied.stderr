@@ -4,7 +4,5 @@ error[E0277]: the trait bound `!: From<errlanes::Denied>` is not satisfied
 8 | fn main() { let _: Fail<Child, lanes!(Fatal)> = Denied::default().into(); }
   |                                                                   ^^^^ the trait `From<errlanes::Denied>` is not implemented for `!`
   |
-  = note: required for `errlanes::Denied` to implement `Into<!>`
   = note: required for `Fail<Child, Profile<false, false, true>>` to implement `From<errlanes::Denied>`
-  = note: 1 redundant requirement hidden
   = note: required for `errlanes::Denied` to implement `Into<Fail<Child, Profile<false, false, true>>>`

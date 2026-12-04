@@ -90,7 +90,12 @@ pub fn derive_classify(input: TokenStream) -> TokenStream {
 /// `with`, `into`, `field` or `when`. Naming fields, `Source::Variant { a, .. }`,
 /// builds the destination from them: a variant with exactly those named fields,
 /// or one field whose struct type has exactly those fields.
-#[proc_macro_derive(Lift, attributes(lift))]
+///
+/// A type-level `#[rejection(creusot)]` opts into a Creusot contract on each
+/// generated conversion whose arms only move a case into a variant (no `when`,
+/// `into`, `with`, `field` or braced leaf). The contract names `::creusot_std`
+/// behind `cfg(creusot)`. See `errlanes/VERIFICATION.md`.
+#[proc_macro_derive(Lift, attributes(lift, rejection))]
 pub fn derive_lift(input: TokenStream) -> TokenStream {
     expand(input, |ast| lift::derive(ast).map_err(darling::Error::from))
 }

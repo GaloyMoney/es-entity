@@ -1,0 +1,18 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_clone_Arc_dyn_Error_Global": {
+        "prover": "alt-ergo",
+        "time": 0.006
+      },
+      "vc_clone_Cow_str": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_clone_Denied": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_clone_Option_Arc_dyn_Error_Global": {
+        "prover": "alt-ergo",
+        "time": 0.006
+      },
+      "vc_clone_Option_Cow_str": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}

@@ -89,7 +89,14 @@ members = [
   "errlanes",
   "errlanes-derive",
   "es-entity-macros",
+  "errlanes/tests/creusot/lower",
+  "errlanes/tests/creusot/upper",
 ]
+
+# The packages `cargo creusot` translates and proves (see
+# errlanes/VERIFICATION.md). Everything else in the workspace is left alone.
+[workspace.metadata.creusot]
+default-members = ["errlanes", "errlanes-creusot-lower", "errlanes-creusot-upper"]
 
 [workspace.dependencies]
 

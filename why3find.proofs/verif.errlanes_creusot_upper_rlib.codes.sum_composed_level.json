@@ -1,0 +1,16 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_Err": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_field_level_LowerRejection": { "prover": "alt-ergo", "time": 0.01 },
+      "vc_field_level_LowerRejection'0": {
+        "prover": "alt-ergo",
+        "time": 0.009
+      },
+      "vc_level_ComposedRejection": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_sum_composed": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_sum_composed_level": { "prover": "alt-ergo", "time": 0.029 }
+    }
+  }
+}

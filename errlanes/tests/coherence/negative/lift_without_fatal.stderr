@@ -37,5 +37,4 @@ help: the trait `From<errlanes::Fatal>` is not implemented for `!`
    | impl<Src, Dst: ?Sized + Unaligned> From<AlignmentError<Src, Dst>> for Infallible {
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
    = help: for that trait implementation, expected `AlignmentError<_, _>`, found `errlanes::Fatal`
-   = note: required for `errlanes::Fatal` to implement `Into<!>`
    = note: required for `Fail<Parent, Profile<false, false, false>>` to implement `From<Fail<_, Profile<false, false, true>>>`

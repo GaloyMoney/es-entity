@@ -1,0 +1,16 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_checked_add": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_classify_LowerRejection": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_into_lanes_LowerRejection": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_lift_PartialRejection": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_lift_Result_Tagged_LowerRejection": {
+        "prover": "alt-ergo",
+        "time": 0.009
+      },
+      "vc_sum_partial": { "prover": "alt-ergo", "time": 0.07 }
+    }
+  }
+}

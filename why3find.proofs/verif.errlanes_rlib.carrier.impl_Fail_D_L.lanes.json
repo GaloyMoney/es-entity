@@ -1,0 +1,15 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_Denied": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_elim_Fatal": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_Rejected": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_elim_Transient": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_lanes_D": { "prover": "alt-ergo", "time": 0.026 },
+      "vc_marker_Denied": { "prover": "alt-ergo", "time": 0.007 },
+      "vc_marker_Fatal": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_marker_Transient": { "prover": "alt-ergo", "time": 0.007 }
+    }
+  }
+}

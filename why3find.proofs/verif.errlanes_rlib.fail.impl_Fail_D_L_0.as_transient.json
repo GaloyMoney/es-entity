@@ -1,0 +1,9 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_as_transient_D": { "prover": "alt-ergo", "time": 0.011 },
+      "vc_elim_Transient": { "prover": "alt-ergo", "time": 0.004 }
+    }
+  }
+}

@@ -1,0 +1,11 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_SumOverflow": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_elim_WrongTag": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_eq_LowerRejectionCode": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_eq_UpperRejectionCode": { "prover": "alt-ergo", "time": 0.015 }
+    }
+  }
+}

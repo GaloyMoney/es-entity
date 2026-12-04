@@ -1,0 +1,11 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_from_error_R": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_unmapped_into_R": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_with_context_ref_str": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_with_opaque_source": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}

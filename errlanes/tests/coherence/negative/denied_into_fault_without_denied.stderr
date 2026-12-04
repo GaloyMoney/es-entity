@@ -16,5 +16,4 @@ help: the trait `From<errlanes::Denied>` is not implemented for `!`
   | impl<Src, Dst: ?Sized + Unaligned> From<AlignmentError<Src, Dst>> for Infallible {
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
   = help: for that trait implementation, expected `AlignmentError<_, _>`, found `errlanes::Denied`
-  = note: required for `errlanes::Denied` to implement `Into<!>`
   = note: required for `Fault<Profile<false, true, true>>` to implement `From<errlanes::Denied>`

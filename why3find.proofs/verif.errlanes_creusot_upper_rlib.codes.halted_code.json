@@ -1,0 +1,10 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_code_Halted": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_halted_code": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_level_Halted": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}

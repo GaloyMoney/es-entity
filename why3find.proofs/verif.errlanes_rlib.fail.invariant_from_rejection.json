@@ -1,0 +1,14 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_from_error_D": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_invariant_from_rejection_D": {
+        "prover": "alt-ergo",
+        "time": 0.006
+      },
+      "vc_with_context_ref_str": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_with_opaque_source": { "prover": "alt-ergo", "time": 0.006 }
+    }
+  }
+}

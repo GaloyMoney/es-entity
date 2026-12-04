@@ -1,0 +1,14 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_clone_Denied": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_clone_Fatal": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_clone_Fault_L": { "prover": "alt-ergo", "time": 0.012 },
+      "vc_clone_Transient": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_elim_Denied": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_elim_Fatal": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_elim_Transient": { "prover": "alt-ergo", "time": 0.005 }
+    }
+  }
+}

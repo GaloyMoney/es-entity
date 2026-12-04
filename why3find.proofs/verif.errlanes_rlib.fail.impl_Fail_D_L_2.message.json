@@ -1,0 +1,10 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_lanes_D": { "prover": "alt-ergo", "time": 0.009 },
+      "vc_message_D": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_message_D'0": { "prover": "alt-ergo", "time": 0.008 }
+    }
+  }
+}

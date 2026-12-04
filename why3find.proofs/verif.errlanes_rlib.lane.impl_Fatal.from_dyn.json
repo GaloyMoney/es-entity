@@ -1,0 +1,11 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_from_dyn": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_message_chain": { "prover": "alt-ergo", "time": 0.008 },
+      "vc_new": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_with_context_String": { "prover": "alt-ergo", "time": 0.008 }
+    }
+  }
+}
