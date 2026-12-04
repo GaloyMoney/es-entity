@@ -373,15 +373,8 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
                     classify::payload_field(&raw.fields, ident, "`#[rejection(from)]` on a struct")
                         .map_err(darling::Error::from)?;
                 out.extend(
-                    classify::from_impl(
-                        ident,
-                        &ast.generics,
-                        None,
-                        &payload,
-                        ident,
-                        input.creusot,
-                    )
-                    .map_err(darling::Error::from)?,
+                    classify::from_impl(ident, &ast.generics, None, &payload, ident, input.creusot)
+                        .map_err(darling::Error::from)?,
                 );
                 Some(payload)
             } else {

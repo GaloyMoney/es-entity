@@ -437,7 +437,14 @@ fn derive_laned_struct(ast: &syn::DeriveInput, data: &syn::DataStruct) -> syn::R
 
     let from_payload = if meta.from {
         let payload = payload_field(&data.fields, ident, "`#[classify(from)]` on a struct")?;
-        out.extend(from_impl(ident, &ast.generics, None, &payload, ident, false)?);
+        out.extend(from_impl(
+            ident,
+            &ast.generics,
+            None,
+            &payload,
+            ident,
+            false,
+        )?);
         Some(payload)
     } else {
         None
