@@ -1,0 +1,14 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_elim_Halted": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_elim_Lower": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_from_ref_str": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_from_ref_str'0": { "prover": "alt-ergo", "time": 0.004 },
+      "vc_from_ref_str'1": { "prover": "alt-ergo", "time": 0.006 },
+      "vc_into_HaltedCode": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_into_LowerRejectionCode": { "prover": "alt-ergo", "time": 0.004 }
+    }
+  }
+}

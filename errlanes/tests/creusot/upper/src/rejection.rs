@@ -51,3 +51,14 @@ pub enum PartialRejection {
     #[lift(LowerRejection::Overflow)]
     Overflow,
 }
+
+/// Wrapping variants with `from`: the derive generates `From<LowerRejection>`
+/// and `From<Halted>`, each with a contract that names the variant it builds.
+#[derive(Debug, errlanes::Rejection)]
+#[rejection(creusot)]
+pub enum FromRejection {
+    #[rejection(delegate, from)]
+    Lower(LowerRejection),
+    #[rejection(delegate, from)]
+    Halted(Halted),
+}

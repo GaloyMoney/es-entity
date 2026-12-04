@@ -301,12 +301,17 @@ pub(crate) fn payload_field<'a>(
     }
 }
 
+/// The `From` a `from` attribute asks for. With `spec` (the type opted in with
+/// `#[rejection(creusot)]`) it carries a Creusot contract that restates the
+/// body, so a caller of `?` or `.into()` knows which variant comes out.
+/// Creusot proves it against the body.
 pub(crate) fn from_impl(
     target: &Ident,
     generics: &syn::Generics,
     variant: Option<&Ident>,
     payload: &Payload<'_>,
     span: &Ident,
+    spec: bool,
 ) -> syn::Result<TokenStream> {
     let Some(constructor) = &payload.constructor else {
         return Err(syn::Error::new_spanned(
@@ -321,8 +326,16 @@ pub(crate) fn from_impl(
         Some(v) => quote! { Self::#v #constructor },
         None => quote! { Self #constructor },
     };
+    let contract = if spec {
+        quote! {
+            #[cfg_attr(creusot, ::creusot_std::macros::ensures(result == #build))]
+        }
+    } else {
+        TokenStream::new()
+    };
     Ok(quote! {
         impl #impl_generics From<#field_ty> for #target #ty_generics #where_clause {
+            #contract
             fn from(value: #field_ty) -> Self {
                 #build
             }
@@ -424,7 +437,7 @@ fn derive_laned_struct(ast: &syn::DeriveInput, data: &syn::DataStruct) -> syn::R
 
     let from_payload = if meta.from {
         let payload = payload_field(&data.fields, ident, "`#[classify(from)]` on a struct")?;
-        out.extend(from_impl(ident, &ast.generics, None, &payload, ident)?);
+        out.extend(from_impl(ident, &ast.generics, None, &payload, ident, false)?);
         Some(payload)
     } else {
         None
@@ -697,6 +710,7 @@ fn derive_laned_enum(ast: &syn::DeriveInput, data: &syn::DataEnum) -> syn::Resul
                 Some(variant_ident),
                 r.payload.as_ref().unwrap(),
                 variant_ident,
+                false,
             )?);
         }
     }

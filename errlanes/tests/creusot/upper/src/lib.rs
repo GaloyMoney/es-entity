@@ -6,6 +6,9 @@
 #[cfg(creusot)]
 use creusot_std::macros::ensures;
 use errlanes::{Fail, ResultExt, lanes};
+// Named only by the contract of `sum_from` and by the tests.
+#[cfg(any(creusot, test))]
+use errlanes_creusot_lower::LowerRejection;
 use errlanes_creusot_lower::{Tagged, checked_add};
 
 mod rejection;
@@ -96,9 +99,43 @@ pub fn sum_lift(
     checked_add(a, b).lift()
 }
 
+/// R5: `?` and `.into()` through the `From` that `#[rejection(from)]`
+/// generates. Each conversion ends in the variant that wraps its source.
+#[cfg_attr(creusot, ensures(match result {
+    Ok(t) => !halted && t.value@ == a.value@ + b.value@,
+    Err(FromRejection::Halted(_)) => halted,
+    Err(FromRejection::Lower(LowerRejection::TagMismatch)) => !halted && a.tag != b.tag,
+    Err(FromRejection::Lower(LowerRejection::Overflow)) => !halted
+        && a.tag == b.tag
+        && a.value@ + b.value@ > u128::MAX@,
+}))]
+pub fn sum_from(halted: bool, a: Tagged, b: Tagged) -> Result<Tagged, FromRejection> {
+    if halted {
+        return Err(Halted.into());
+    }
+    Ok(checked_add(a, b)?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn derived_from() {
+        assert_eq!(sum_from(false, one(1), one(2)).unwrap().value, 3);
+        assert!(matches!(
+            sum_from(true, one(1), one(2)),
+            Err(FromRejection::Halted(Halted))
+        ));
+        assert!(matches!(
+            sum_from(false, one(u128::MAX), one(1)),
+            Err(FromRejection::Lower(LowerRejection::Overflow))
+        ));
+        assert!(matches!(
+            sum_from(false, one(1), two(1)),
+            Err(FromRejection::Lower(LowerRejection::TagMismatch))
+        ));
+    }
 
     fn one(value: u128) -> Tagged {
         Tagged { value, tag: 1 }

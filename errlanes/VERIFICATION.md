@@ -130,8 +130,8 @@ commit the updated `why3find.proofs/`.
 
 The consumer test crates under `errlanes/tests/creusot/` are a working example:
 `lower` returns a rejection from a contract-carrying function, and `upper`
-propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
-`narrow_rejected()`, a partial lift and lane widening.
+propagates it through `derive(Lift)`, `compose`, `#[rejection(from)]`, `Fail`,
+`.lift()`, `narrow_rejected()`, a partial lift and lane widening.
 
 1. Depend on `creusot-std` for verification only:
 
@@ -176,6 +176,10 @@ propagates it through `derive(Lift)`, `compose`, `Fail`, `.lift()`,
      restates the generated `match`, so a caller knows which variant comes out.
      Creusot proves it against the generated body. Arms that use `when`,
      `into`, `with`, `field` or a braced leaf get no contract.
+   - a contract on the `From` that `#[rejection(from)]` generates, on a
+     variant or on a struct: the result is the payload wrapped in that variant
+     (or struct). After `?` or `.into()` a caller knows which variant it holds;
+     see `sum_from` in `errlanes/tests/creusot/upper/src/lib.rs`.
    - a contract on the generated `Rejection::code` and `level` (and on the
      per-variant `RejectionMetadata::field_code` / `field_level` they are
      built from), proved against the generated `match`. A variant with its own
