@@ -1,3 +1,15 @@
+# [cala release v0.24.1](https://github.com/GaloyMoney/cala/releases/tag/0.24.1)
+
+
+
+### Features
+
+- Add Creusot contracts and a proof check (#314)
+
+### Miscellaneous Tasks
+
+- Bump zerocopy from 0.8.64 to 0.8.66 in the all-dependencies group (#317)
+
 # [cala release v0.24.0](https://github.com/GaloyMoney/cala/releases/tag/0.24.0)
 
 
