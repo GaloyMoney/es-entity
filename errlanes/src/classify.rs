@@ -105,11 +105,11 @@ pub trait Classify: Error + Send + Sync + 'static {
 /// wrapper that also fills a context string, or an enum whose conversion
 /// dispatches on a constraint name — is not something a derive can
 /// reproduce, so the derive cannot bridge it either. Name the source types
-/// with `#[classify(classify_from(..))]` (or `#[rejection(classify_from(..))]`)
-/// and the derive emits the bridge through the hand-written `From`:
+/// with `#[classify(classify_from(..))]` and the derive emits the bridge
+/// through the hand-written `From`:
 ///
 /// ```
-/// use errlanes::{Classify, ResultExt};
+/// use errlanes::ResultExt;
 ///
 /// #[derive(Debug, errlanes::Classify)]
 /// #[classify(fatal(Dependency), classify_from(std::io::Error))]
@@ -129,6 +129,15 @@ pub trait Classify: Error + Send + Sync + 'static {
 /// let wrapped: Result<(), Http> =
 ///     Err(std::io::Error::other("refused")).classify::<Http>();
 /// assert!(wrapped.is_err());
+/// ```
+///
+/// A type with no errlanes derive at all — or a [`Rejection`], whose derive
+/// has no `classify_from` item — writes the bridge itself:
+///
+/// ```ignore
+/// impl errlanes::ClassifyFrom<Src> for W {
+///     fn classify_from(error: Src) -> Self { error.into() }
+/// }
 /// ```
 #[diagnostic::on_unimplemented(
     message = "`{Self}` cannot be classified from `{E}`",

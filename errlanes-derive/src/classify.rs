@@ -204,7 +204,16 @@ fn strip_classify_from(attrs: &mut Vec<syn::Attribute>) -> syn::Result<()> {
             rebuilt.push(attr);
             continue;
         };
-        if !list.path.is_ident("classify") {
+        // Reparse only an attribute that actually holds the item being
+        // removed: every other one is forwarded to `rejection::derive`
+        // verbatim, grammar and all, exactly as before.
+        if !list.path.is_ident("classify")
+            || !list
+                .tokens
+                .clone()
+                .into_iter()
+                .any(|t| matches!(t, proc_macro2::TokenTree::Ident(i) if i == "classify_from"))
+        {
             rebuilt.push(attr);
             continue;
         }
@@ -477,12 +486,12 @@ fn classify_from_impl(
     }
 }
 
-/// `#[classify(classify_from(Src, ..))]` / `#[rejection(classify_from(..))]`:
-/// one concrete bridge per named source, routed through the author's own
-/// `From<Src>` impl. For a classifier whose conversion a derive could never
-/// write — a multi-field `with = ..` wrapper that also fills a context
-/// string, or an enum dispatching on a constraint name — this is how
-/// `.classify::<W>()` keeps reaching it.
+/// `#[classify(classify_from(Src, ..))]`: one concrete bridge per named
+/// source, routed through the author's own `From<Src>` impl. For a
+/// classifier whose conversion a derive could never write — a multi-field
+/// `with = ..` wrapper that also fills a context string, or an enum
+/// dispatching on a constraint name — this is how `.classify::<W>()` keeps
+/// reaching it.
 fn manual_classify_from_impls(
     target: &Ident,
     generics: &syn::Generics,
@@ -496,10 +505,13 @@ fn manual_classify_from_impls(
     let mut out = TokenStream::new();
     for src in sources {
         let preds = &predicates;
+        // The `From<Src>` the body calls is deliberately *not* a predicate on
+        // the impl: a missing one should fail here, naming the conversion the
+        // author still owes, rather than leave the impl inapplicable and the
+        // error to surface at every distant call site instead.
         out.extend(quote! {
             impl #impl_generics errlanes::ClassifyFrom<#src> for #target #ty_generics
             where
-                Self: From<#src>,
                 #(#preds,)*
             {
                 fn classify_from(error: #src) -> Self {
@@ -963,6 +975,23 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
             .any(ClassifyMeta::is_laned),
         _ => false,
     };
+
+    // A struct's `from` bridge is generic over every source its inner type
+    // is `From` of, which leaves no room beside it: a concrete bridge for
+    // one more source would overlap it (`E0119`), whoever writes it. The
+    // room is one level down, in the inner type.
+    if !type_meta.classify_from.is_empty()
+        && type_meta.from
+        && matches!(&ast.data, syn::Data::Struct(_))
+    {
+        return Err(darling::Error::custom(
+            "`from` on a struct already bridges every source its payload type is `From` of, so \
+             `classify_from(..)` has nothing left to add and would overlap it (E0119); give the \
+             payload type a `From` impl for the source instead, or drop `from` and bridge each \
+             source with `classify_from(..)`",
+        )
+        .with_span(&ast.ident));
+    }
 
     let bridges = manual_classify_from_impls(&ast.ident, &ast.generics, &type_meta.classify_from);
 

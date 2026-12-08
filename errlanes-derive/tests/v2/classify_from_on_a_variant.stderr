@@ -1,0 +1,5 @@
+error: `classify_from(..)` is type-level only; put it on the enum/struct, not a variant
+  --> tests/v2/classify_from_on_a_variant.rs:10:26
+   |
+10 |     #[classify(delegate, classify_from(std::io::Error))]
+   |                          ^^^^^^^^^^^^^

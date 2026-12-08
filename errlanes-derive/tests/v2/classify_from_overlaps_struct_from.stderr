@@ -1,0 +1,5 @@
+error: `from` on a struct already bridges every source its payload type is `From` of, so `classify_from(..)` has nothing left to add and would overlap it (E0119); give the payload type a `From` impl for the source instead, or drop `from` and bridge each source with `classify_from(..)`
+ --> tests/v2/classify_from_overlaps_struct_from.rs:7:8
+  |
+7 | struct Stored(#[source] std::io::Error);
+  |        ^^^^^^
