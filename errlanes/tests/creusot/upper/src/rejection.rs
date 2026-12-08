@@ -54,6 +54,8 @@ pub enum PartialRejection {
 
 /// Wrapping variants with `from`: the derive generates `From<LowerRejection>`
 /// and `From<Halted>`, each with a contract that names the variant it builds.
+/// Each also gets a `ClassifyFrom` bridge, concrete in the payload type,
+/// under the same contract.
 #[derive(Debug, errlanes::Rejection)]
 #[rejection(creusot)]
 pub enum FromRejection {
@@ -62,3 +64,12 @@ pub enum FromRejection {
     #[rejection(delegate, from)]
     Halted(Halted),
 }
+
+/// A newtype over the union above. `from` on a *struct* gives a `From` as
+/// before and a `ClassifyFrom` bridge that is *generic* in the source, so
+/// `.classify::<Wrapped>()` reaches every leaf the union accepts. Its
+/// contract has a hop to account for, so it quantifies over what the
+/// payload type's own `From` promises; Creusot proves that against the body.
+#[derive(Debug, errlanes::Rejection)]
+#[rejection(creusot, code = "UPPER_WRAPPED", from)]
+pub struct Wrapped(FromRejection);

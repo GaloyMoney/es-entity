@@ -152,6 +152,22 @@ pub trait ClassifyFrom<E>: Classify {
     fn classify_from(error: E) -> Self;
 }
 
+/// Reflexive, as core's `impl<T> From<T> for T` is: a wrapper is reachable
+/// from itself, by identity. `.classify::<W>()` on a `Result<T, W>` was
+/// legal under the old `From` bound for exactly this reason, so it stays
+/// legal under this one — and a wrapper that derives no `from` at all is
+/// still classifiable from its own type.
+///
+/// This does not overlap a derive-emitted bridge: that one is generic in
+/// the *source* and bounded `Inner: From<Src>`, which at `Src = Self` would
+/// mean the payload type converts from the wrapper that holds it.
+impl<W: Classify> ClassifyFrom<W> for W {
+    #[cfg_attr(creusot, creusot_std::macros::ensures(result == error))]
+    fn classify_from(error: W) -> Self {
+        error
+    }
+}
+
 /// A [`Rejection`] is the special case of [`Classify`]: all of it is
 /// rejected, no lanes.
 impl<R: Rejection> Classify for R {

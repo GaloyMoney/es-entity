@@ -174,6 +174,24 @@ fn each_from_variant_of_an_enum_is_reachable_by_classify() {
     }
 }
 
+/// A classifier with no `from` at all, so no bridge is derived for it. It is
+/// still classifiable from its own type, through the reflexive impl — which
+/// is what the old `From` bound gave it through core's `From<T> for T`.
+#[derive(Debug, errlanes::Classify)]
+#[classify(fatal(Config))]
+#[error("the ledger is not configured")]
+struct LedgerUnconfigured;
+
+#[test]
+fn a_wrapper_is_still_classifiable_from_itself() {
+    fn configure() -> Result<(), Fault<lanes!(Fatal)>> {
+        let own: Result<(), LedgerUnconfigured> = Err(LedgerUnconfigured);
+        own.classify::<LedgerUnconfigured>()?;
+        Ok(())
+    }
+    assert!(matches!(configure(), Err(Fault::Fatal(_))));
+}
+
 /// A classifier whose `From` a derive could never write — siblings to fill,
 /// a context string to build — bridges its own hand-written `From` with
 /// `classify_from(..)`, and `.classify::<W>()` keeps reaching it.

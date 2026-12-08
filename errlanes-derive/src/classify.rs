@@ -406,7 +406,7 @@ pub(crate) fn from_impl(
         }
     };
     out.extend(classify_from_impl(
-        target, generics, variant, payload, &build,
+        target, generics, variant, payload, &build, spec,
     ));
     Ok(out)
 }
@@ -429,12 +429,19 @@ const BRIDGE_PARAM: &str = "__ErrlanesClassifyFromSrc";
 /// (`E0119`), since coherence does not weigh one impl's `where` clause
 /// against another's. One concrete impl per `from` variant is exactly what
 /// the plain `From` impls already provided.
+///
+/// With `spec` the bridge carries the same Creusot contract its `From` does,
+/// restated over the hop it performs: `.classify::<W>()`'s own
+/// postcondition is written in terms of `classify_from`'s, so without one
+/// here a caller would learn less from `.classify()` than it used to learn
+/// from the `From` that `classify` was previously bound on.
 fn classify_from_impl(
     target: &Ident,
     generics: &syn::Generics,
     variant: Option<&Ident>,
     payload: &Payload<'_>,
     build: &TokenStream,
+    spec: bool,
 ) -> TokenStream {
     let field_ty = payload.ty;
     let (_, ty_generics, where_clause) = generics.split_for_impl();
@@ -447,7 +454,11 @@ fn classify_from_impl(
         predicates.extend(clause.predicates.iter().map(|p| quote! { #p }));
     }
 
-    let (impl_generics, src_ty, bind) = match variant {
+    // A contract may name only parameters and `result`, and `build` spells
+    // the payload `value`: so the concrete bridge *takes* `value`, and the
+    // generic one — which has a hop to perform first — binds it in an
+    // existential instead.
+    let (impl_generics, src_ty, param, bind, postcondition) = match variant {
         None => {
             let src = Ident::new(BRIDGE_PARAM, proc_macro2::Span::call_site());
             let mut bridge_generics = generics.clone();
@@ -460,7 +471,16 @@ fn classify_from_impl(
             (
                 impl_generics,
                 quote! { #src },
+                quote! { error },
                 quote! { let value: #field_ty = From::from(error); },
+                // The hop's own outcome is whatever the payload type's `From`
+                // promises, so the contract quantifies over it rather than
+                // naming a value this impl cannot know.
+                quote! {
+                    exists<value: #field_ty>
+                        <#field_ty as From<#src>>::from.postcondition((error,), value)
+                        && result == #build
+                },
             )
         }
         Some(_) => {
@@ -468,9 +488,19 @@ fn classify_from_impl(
             (
                 quote! { #impl_generics },
                 quote! { #field_ty },
-                quote! { let value: #field_ty = error; },
+                quote! { value },
+                TokenStream::new(),
+                quote! { result == #build },
             )
         }
+    };
+
+    let contract = if spec {
+        quote! {
+            #[cfg_attr(creusot, ::creusot_std::macros::ensures(#postcondition))]
+        }
+    } else {
+        TokenStream::new()
     };
 
     quote! {
@@ -478,7 +508,8 @@ fn classify_from_impl(
         where
             #(#predicates,)*
         {
-            fn classify_from(error: #src_ty) -> Self {
+            #contract
+            fn classify_from(#param: #src_ty) -> Self {
                 #bind
                 #build
             }
