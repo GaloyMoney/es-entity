@@ -593,6 +593,61 @@ let wrapped: Result<u8, Stored> = decode().classify::<Stored>();
 assert_eq!(wrapped.unwrap_err().0.to_string(), "x");
 ```
 
+### Through a union of leaves
+
+A wrapper over a *union* of leaf errors reaches every leaf the union
+accepts, in one call. `From` is not transitive, so the wrapper's derive
+expresses the hop once — as `ClassifyFrom`, the bound `.classify::<W>()`
+asks for — instead of every call site spelling it with
+`.map_err(Union::from)`:
+
+```rust
+use errlanes::ResultExt;
+
+// Each operation keeps its own precise leaf (one crate) ..
+#[derive(Debug, errlanes::Rejection)]
+#[rejection(code = "MUL_OVERFLOW")]
+#[error("multiplication overflowed")]
+struct MulRejection;
+
+// .. unioned once (another crate) ..
+#[derive(Debug, errlanes::Rejection)]
+enum MoneyRejection {
+    #[rejection(delegate, from)]
+    #[error("{0}")]
+    Mul(MulRejection),
+}
+
+// .. and wrapped per consumer, which pins the lane.
+#[derive(Debug, errlanes::Classify)]
+#[classify(fatal(Invariant), from)]
+#[error("report amount overflow")]
+struct ReportAmountOverflow(#[source] MoneyRejection);
+
+fn checked_mul() -> Result<u64, MulRejection> { Err(MulRejection) }
+
+// Two `From` hops, one verb, no `map_err`.
+let wrapped: Result<u64, ReportAmountOverflow> =
+    checked_mul().classify::<ReportAmountOverflow>();
+assert!(wrapped.is_err());
+```
+
+A newtype with `from` gets one generic impl covering every source its inner
+type is `From` of; each `from` *variant* of an enum gets a concrete impl for
+its own payload type. A classifier whose `From` is hand-written — a
+multi-field wrapper that also fills a context string, an enum dispatching on
+a constraint name — names its sources instead, and the derive bridges them
+through that `From`:
+
+```rust,ignore
+#[derive(Debug, errlanes::Classify)]
+#[classify(with = classify_http, lanes(Transient, Fatal), classify_from(reqwest::Error))]
+#[error("{context}")]
+struct Http { #[source] source: reqwest::Error, context: String }
+
+impl From<reqwest::Error> for Http { /* .. */ }
+```
+
 A function whose own error type already implements `Classify` gets this for
 free through `From`, with bare `?` — no `.classify()` needed at the call site:
 
@@ -713,7 +768,7 @@ conversion depends on what changes:
 | a rejecting result (`Fail`, bare rejection, wrapper) | `Fail<P, D>`, with `Fatal` enabled and a total or partial `P: Lift<R>` | `.lift()?` |
 | a never-rejecting result | its own `Fault<W::Lanes>` where `?` has no destination to infer (a box) | `.into_fault()?` |
 | a rejecting result | its own `Fail<R, W::Lanes>` where `?` has no destination to infer | `.into_fail()?` |
-| `Result<T, Foreign>` | `Result<T, W>` | `.classify::<W>()`, given `W: Classify + From<Foreign>` |
+| `Result<T, Foreign>` | `Result<T, W>` | `.classify::<W>()`, given `W: ClassifyFrom<Foreign>` |
 | `Result<T, Fail<R, L>>` | `Result<T, Fault<L>>` | `.narrow_rejected()` |
 | `Result<T, Fail<R, L>>` | `Result<T, Fault<L>>`, recovering some members and narrowing the rest | `.narrow_rejected_with(\|r\| ..)` |
 | `Result<T, R>`, a bare rejection | `Result<T, Fatal>` after the precondition is proven | `.narrow_rejected()?` |

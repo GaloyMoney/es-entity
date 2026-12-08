@@ -410,7 +410,11 @@ fn write_error_type(opts: &RepositoryOptions, constraint_violation: &syn::Ident)
         .next()
         .expect("rsplit yields at least one element");
     quote! {
+        // The `From<sqlx::Error>` below dispatches on the constraint that
+        // fired, so no derive could have written it; `classify_from(..)`
+        // bridges it so `.classify::<#write_error>()` still reaches it.
         #[derive(Debug, es_entity::errlanes::Classify)]
+        #[classify(classify_from(sqlx::Error))]
         pub enum #write_error {
             #[classify(delegate)]
             Constraint(#constraint_violation),

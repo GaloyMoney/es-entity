@@ -22,6 +22,9 @@ struct ClassifyMeta {
     delegate: bool,
     narrow: Option<Narrow>,
     from: bool,
+    /// `classify_from(Src, ..)`: bridge these sources through the author's
+    /// own hand-written `From<Src>` impls.
+    classify_from: Vec<Path>,
     with: Option<Path>,
     lanes: Vec<Ident>,
     saw_pure_marker: bool,
@@ -93,6 +96,24 @@ fn parse_classify_meta(attrs: &[syn::Attribute], is_type: bool) -> syn::Result<C
                     });
                 }
                 "from" => meta.from = true,
+                "classify_from" => {
+                    if !is_type {
+                        return Err(nested.error(
+                            "`classify_from(..)` is type-level only; put it on the enum/struct, \
+                             not a variant",
+                        ));
+                    }
+                    let content;
+                    syn::parenthesized!(content in nested.input);
+                    let list = Punctuated::<Path, Token![,]>::parse_terminated(&content)?;
+                    if list.is_empty() {
+                        return Err(nested.error(
+                            "`classify_from(..)` needs at least one source type, e.g. \
+                             `classify_from(reqwest::Error)`",
+                        ));
+                    }
+                    meta.classify_from.extend(list);
+                }
                 "error" => {
                     if !is_type {
                         return Err(nested.error(
@@ -153,6 +174,9 @@ fn parse_classify_meta(attrs: &[syn::Attribute], is_type: bool) -> syn::Result<C
 /// literal instead of re-implemented.
 fn derive_pure(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
     let mut ast = ast.clone();
+    // `classify_from(..)` is errlanes' own bridge marker, handled in
+    // `derive`; `rejection::derive` has no grammar for it.
+    strip_classify_from(&mut ast.attrs).map_err(darling::Error::from)?;
     rename_classify_attrs(&mut ast.attrs);
     match &mut ast.data {
         syn::Data::Enum(data) => {
@@ -168,6 +192,35 @@ fn derive_pure(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
         syn::Data::Union(_) => {}
     }
     crate::rejection::derive(&ast)
+}
+
+/// Removes every `classify_from(..)` item from the type's `#[classify(..)]`
+/// attributes, dropping an attribute that held nothing else. The remaining
+/// grammar is pure mode's, which is `derive(Rejection)`'s verbatim.
+fn strip_classify_from(attrs: &mut Vec<syn::Attribute>) -> syn::Result<()> {
+    let mut rebuilt = Vec::with_capacity(attrs.len());
+    for attr in attrs.drain(..) {
+        let syn::Meta::List(list) = &attr.meta else {
+            rebuilt.push(attr);
+            continue;
+        };
+        if !list.path.is_ident("classify") {
+            rebuilt.push(attr);
+            continue;
+        }
+        let items = attr.parse_args_with(Punctuated::<syn::Meta, Token![,]>::parse_terminated)?;
+        let kept: Vec<&syn::Meta> = items
+            .iter()
+            .filter(|item| !item.path().is_ident("classify_from"))
+            .collect();
+        if kept.len() == items.len() {
+            rebuilt.push(attr);
+        } else if !kept.is_empty() {
+            rebuilt.push(syn::parse_quote! { #[classify(#(#kept),*)] });
+        }
+    }
+    *attrs = rebuilt;
+    Ok(())
 }
 
 fn rename_classify_attrs(attrs: &mut [syn::Attribute]) {
@@ -301,10 +354,12 @@ pub(crate) fn payload_field<'a>(
     }
 }
 
-/// The `From` a `from` attribute asks for. With `spec` (the type opted in with
-/// `#[rejection(creusot)]`) it carries a Creusot contract that restates the
-/// body, so a caller of `?` or `.into()` knows which variant comes out.
-/// Creusot proves it against the body.
+/// The `From` a `from` attribute asks for, plus the matching
+/// [`errlanes::ClassifyFrom`] bridge so `.classify::<W>()` reaches the same
+/// sources `From` does. With `spec` (the type opted in with
+/// `#[rejection(creusot)]`) the `From` carries a Creusot contract that
+/// restates the body, so a caller of `?` or `.into()` knows which variant
+/// comes out. Creusot proves it against the body.
 pub(crate) fn from_impl(
     target: &Ident,
     generics: &syn::Generics,
@@ -333,14 +388,127 @@ pub(crate) fn from_impl(
     } else {
         TokenStream::new()
     };
-    Ok(quote! {
+    let mut out = quote! {
         impl #impl_generics From<#field_ty> for #target #ty_generics #where_clause {
             #contract
             fn from(value: #field_ty) -> Self {
                 #build
             }
         }
-    })
+    };
+    out.extend(classify_from_impl(
+        target, generics, variant, payload, &build,
+    ));
+    Ok(out)
+}
+
+/// The generic parameter the newtype bridge is written over. Named so it
+/// cannot collide with a parameter the deriving type declares.
+const BRIDGE_PARAM: &str = "__ErrlanesClassifyFromSrc";
+
+/// The [`errlanes::ClassifyFrom`] bridge for a `from`, so `.classify::<W>()`
+/// accepts whatever `From` accepts.
+///
+/// On a struct (`variant: None`) the payload type is the *only* inner type,
+/// so the bridge is generic — `where Inner: From<Src>` — and the hop into a
+/// union of leaves is expressed exactly once:
+/// `leaf.classify::<WrapperOverUnion>()` resolves because the union is
+/// `From<Leaf>`. `Src = Inner` still works, through core's reflexive `From`.
+///
+/// On an enum variant the bridge is *concrete* in the payload type instead:
+/// a second generic impl for the same enum would overlap the first
+/// (`E0119`), since coherence does not weigh one impl's `where` clause
+/// against another's. One concrete impl per `from` variant is exactly what
+/// the plain `From` impls already provided.
+fn classify_from_impl(
+    target: &Ident,
+    generics: &syn::Generics,
+    variant: Option<&Ident>,
+    payload: &Payload<'_>,
+    build: &TokenStream,
+) -> TokenStream {
+    let field_ty = payload.ty;
+    let (_, ty_generics, where_clause) = generics.split_for_impl();
+    // `Self: Classify` is deferred rather than asserted: the `Classify` impl
+    // the derive emits alongside this one may carry its own bounds on a
+    // generic field, and this bridge should inherit them rather than
+    // restate them.
+    let mut predicates = vec![quote! { Self: errlanes::Classify }];
+    if let Some(clause) = where_clause {
+        predicates.extend(clause.predicates.iter().map(|p| quote! { #p }));
+    }
+
+    let (impl_generics, src_ty, bind) = match variant {
+        None => {
+            let src = Ident::new(BRIDGE_PARAM, proc_macro2::Span::call_site());
+            let mut bridge_generics = generics.clone();
+            bridge_generics
+                .params
+                .push(syn::GenericParam::Type(syn::parse_quote!(#src)));
+            let (impl_generics, _, _) = bridge_generics.split_for_impl();
+            let impl_generics = quote! { #impl_generics };
+            predicates.push(quote! { #field_ty: From<#src> });
+            (
+                impl_generics,
+                quote! { #src },
+                quote! { let value: #field_ty = From::from(error); },
+            )
+        }
+        Some(_) => {
+            let (impl_generics, _, _) = generics.split_for_impl();
+            (
+                quote! { #impl_generics },
+                quote! { #field_ty },
+                quote! { let value: #field_ty = error; },
+            )
+        }
+    };
+
+    quote! {
+        impl #impl_generics errlanes::ClassifyFrom<#src_ty> for #target #ty_generics
+        where
+            #(#predicates,)*
+        {
+            fn classify_from(error: #src_ty) -> Self {
+                #bind
+                #build
+            }
+        }
+    }
+}
+
+/// `#[classify(classify_from(Src, ..))]` / `#[rejection(classify_from(..))]`:
+/// one concrete bridge per named source, routed through the author's own
+/// `From<Src>` impl. For a classifier whose conversion a derive could never
+/// write — a multi-field `with = ..` wrapper that also fills a context
+/// string, or an enum dispatching on a constraint name — this is how
+/// `.classify::<W>()` keeps reaching it.
+fn manual_classify_from_impls(
+    target: &Ident,
+    generics: &syn::Generics,
+    sources: &[Path],
+) -> TokenStream {
+    let (impl_generics, ty_generics, where_clause) = generics.split_for_impl();
+    let mut predicates = vec![quote! { Self: errlanes::Classify }];
+    if let Some(clause) = where_clause {
+        predicates.extend(clause.predicates.iter().map(|p| quote! { #p }));
+    }
+    let mut out = TokenStream::new();
+    for src in sources {
+        let preds = &predicates;
+        out.extend(quote! {
+            impl #impl_generics errlanes::ClassifyFrom<#src> for #target #ty_generics
+            where
+                Self: From<#src>,
+                #(#preds,)*
+            {
+                fn classify_from(error: #src) -> Self {
+                    From::from(error)
+                }
+            }
+        });
+    }
+    out
 }
 
 type DisplayParts = (TokenStream, Vec<TokenStream>);
@@ -796,16 +964,22 @@ pub fn derive(ast: &syn::DeriveInput) -> darling::Result<TokenStream> {
         _ => false,
     };
 
+    let bridges = manual_classify_from_impls(&ast.ident, &ast.generics, &type_meta.classify_from);
+
     if !type_meta.is_laned() && !any_variant_laned {
-        return derive_pure(ast);
+        let mut out = derive_pure(ast)?;
+        out.extend(bridges);
+        return Ok(out);
     }
 
-    match &ast.data {
+    let mut out = match &ast.data {
         syn::Data::Struct(data) => derive_laned_struct(ast, data).map_err(darling::Error::from),
         syn::Data::Enum(data) => derive_laned_enum(ast, data).map_err(darling::Error::from),
         syn::Data::Union(_) => Err(darling::Error::custom(
             "Classify cannot be derived for a union",
         )
         .with_span(&ast.ident)),
-    }
+    }?;
+    out.extend(bridges);
+    Ok(out)
 }

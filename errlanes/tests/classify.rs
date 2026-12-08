@@ -24,7 +24,11 @@ struct Stored(#[source] std::io::Error);
 #[rejection(code = "CONSTRAINT")]
 struct ConstraintViolation(&'static str);
 
+// The conversion below dispatches on an `io::ErrorKind`, so no derive could
+// have written it; `classify_from(..)` bridges it so `.classify::<DbWrite>()`
+// still reaches it.
 #[derive(Debug, errlanes::Classify)]
+#[classify(classify_from(std::io::Error))]
 enum DbWrite {
     #[classify(delegate)]
     Constraint(ConstraintViolation),

@@ -14,7 +14,7 @@ use std::convert::Infallible;
 
 use crate::{
     carrier::{IntoLanes, fail_into_fault, kind},
-    classify::Classify,
+    classify::ClassifyFrom,
     fail::{Fail, Fault, Laned, Lift, Rejection, UnmappedInto},
     lane::{Denied, Fatal},
     profile::{LaneProfile, NarrowDenied, WithoutDenied},
@@ -394,7 +394,14 @@ pub trait ResultExt<T, E>: Sized {
     /// [`Classify`] wrapper at a one-off call site, so a function that does
     /// not itself return `W` can still enter the lanes through it:
     /// `conn.query(..).await.classify::<DbWrite>()?`.
-    fn classify<W: Classify + From<E>>(self) -> Result<T, W>;
+    ///
+    /// The bound is [`ClassifyFrom`], not `From`, so a wrapper over a union
+    /// of leaf errors reaches every leaf the union accepts — the hop into
+    /// the union is expressed once, in the wrapper's derive, instead of at
+    /// every call site.
+    ///
+    /// [`ClassifyFrom`]: crate::ClassifyFrom
+    fn classify<W: ClassifyFrom<E>>(self) -> Result<T, W>;
 
     /// Records onto the current span, then hands the result straight back —
     /// for a call site that must record and keep going rather than
@@ -635,12 +642,12 @@ impl<T, E> ResultExt<T, E> for Result<T, E> {
 
     #[cfg_attr(creusot, ensures(match self {
         Ok(t) => result == Ok(t),
-        Err(e) => exists<w: W> W::from.postcondition((e,), w) && result == Err(w),
+        Err(e) => exists<w: W> W::classify_from.postcondition((e,), w) && result == Err(w),
     }))]
-    fn classify<W: Classify + From<E>>(self) -> Result<T, W> {
+    fn classify<W: ClassifyFrom<E>>(self) -> Result<T, W> {
         match self {
             Ok(value) => Ok(value),
-            Err(e) => Err(W::from(e)),
+            Err(e) => Err(W::classify_from(e)),
         }
     }
 

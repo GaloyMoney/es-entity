@@ -68,6 +68,81 @@ pub trait Classify: Error + Send + Sync + 'static {
     fn classify(self) -> Fail<Self::Rejected, Self::Lanes>;
 }
 
+/// How a foreign error reaches a local [`Classify`] wrapper at a
+/// `.classify::<W>()` call site — the bound [`ResultExt::classify`] asks
+/// for.
+///
+/// [`ResultExt::classify`]: crate::ResultExt::classify
+///
+/// `From` would be the obvious bound, and was the original one, but `From`
+/// is not transitive: a wrapper over a *union* of leaf errors
+///
+/// ```text
+/// struct ReportAmountOverflow(MoneyRejection);   // `From<MoneyRejection>`
+/// enum MoneyRejection { Mul(MulRejection), .. }  // `From<MulRejection>`
+/// ```
+///
+/// is two hops away from a `MulRejection`, so every call site had to spell
+/// the first hop by hand (`.map_err(MoneyRejection::from)`). The derive
+/// cannot close the gap with `From` itself: the leaf list lives in another
+/// crate, and a blanket `impl<E: Into<Inner>> From<E> for W` overlaps
+/// core's reflexive `From` (`E0119`).
+///
+/// This trait is errlanes', so the derive can express the hop *once*, as a
+/// bound rather than as an impl per leaf. `#[derive(errlanes::Classify)]`
+/// (and `#[derive(errlanes::Rejection)]`) emit it for every `from` they
+/// already emit a `From` for:
+///
+/// - a single-field newtype with `from` gets
+///   `impl<E> ClassifyFrom<E> for W where Inner: From<E>` — one impl, every
+///   leaf the inner type accepts, including the inner type itself through
+///   core's reflexive `From`;
+/// - each enum variant with `from` gets a concrete
+///   `impl ClassifyFrom<FieldTy> for W` — one per variant, because several
+///   *generic* impls for one `W` would overlap (`E0119`).
+///
+/// A classifier whose `From` is written by hand — a multi-field `with = ..`
+/// wrapper that also fills a context string, or an enum whose conversion
+/// dispatches on a constraint name — is not something a derive can
+/// reproduce, so the derive cannot bridge it either. Name the source types
+/// with `#[classify(classify_from(..))]` (or `#[rejection(classify_from(..))]`)
+/// and the derive emits the bridge through the hand-written `From`:
+///
+/// ```
+/// use errlanes::{Classify, ResultExt};
+///
+/// #[derive(Debug, errlanes::Classify)]
+/// #[classify(fatal(Dependency), classify_from(std::io::Error))]
+/// #[error("{context}")]
+/// struct Http {
+///     #[source]
+///     source: std::io::Error,
+///     context: String,
+/// }
+///
+/// impl From<std::io::Error> for Http {
+///     fn from(source: std::io::Error) -> Self {
+///         Self { source, context: "GET /ticker".into() }
+///     }
+/// }
+///
+/// let wrapped: Result<(), Http> =
+///     Err(std::io::Error::other("refused")).classify::<Http>();
+/// assert!(wrapped.is_err());
+/// ```
+#[diagnostic::on_unimplemented(
+    message = "`{Self}` cannot be classified from `{E}`",
+    note = "`.classify::<W>()` needs `W: ClassifyFrom<E>`; derive it with \
+            `#[classify(.., from)]` on a newtype over a type that is `From<E>`, or — when the \
+            `From<E>` impl is written by hand — name the source with \
+            `#[classify(.., classify_from({E}))]`"
+)]
+pub trait ClassifyFrom<E>: Classify {
+    /// Wraps `error` into `Self`, through however many `From` hops the
+    /// wrapper's own shape implies.
+    fn classify_from(error: E) -> Self;
+}
+
 /// A [`Rejection`] is the special case of [`Classify`]: all of it is
 /// rejected, no lanes.
 impl<R: Rejection> Classify for R {

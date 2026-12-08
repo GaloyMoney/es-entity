@@ -33,13 +33,26 @@ fn runtime_path() -> proc_macro2::TokenStream {
 }
 
 fn resolve_runtime(tokens: proc_macro2::TokenStream) -> proc_macro2::TokenStream {
-    use proc_macro2::{Group, TokenTree};
+    use proc_macro2::{Group, Spacing, TokenTree};
     let mut output = proc_macro2::TokenStream::new();
     let mut input = tokens.into_iter().peekable();
+    // Only a colon belonging to a `::` separator qualifies the ident that
+    // follows it (`es_entity::errlanes::Fatal` keeps its own `errlanes`
+    // segment). A *lone* colon introduces a bound or an ascription
+    // (`where Self: errlanes::Classify`), where the ident after it is the
+    // crate root and must still be resolved.
     let mut qualified = false;
+    let mut after_colon = false;
     while let Some(token) = input.next() {
         let was_qualified = qualified;
-        qualified = matches!(&token, TokenTree::Punct(p) if p.as_char() == ':');
+        let is_colon = matches!(&token, TokenTree::Punct(p) if p.as_char() == ':');
+        qualified = match &token {
+            TokenTree::Punct(p) if p.as_char() == ':' => {
+                after_colon || p.spacing() == Spacing::Joint
+            }
+            _ => false,
+        };
+        after_colon = is_colon;
         match token {
             TokenTree::Ident(ref name)
                 if name == "errlanes"

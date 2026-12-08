@@ -55,7 +55,7 @@ pub use carrier::{IntoLanes, LaneRejected, kind};
 #[doc(hidden)]
 pub use catalogue::__catalogue;
 pub use catalogue::{CodeInfo, Level, RejectionCode};
-pub use classify::{Classify, RejectedSlot, RejectedUnion};
+pub use classify::{Classify, ClassifyFrom, RejectedSlot, RejectedUnion};
 pub use fail::{
     Fail, Fault, Laned, Lift, Rejection, RejectionField, RejectionMetadata, RejectionPayload,
     RejectionSource, UnmappedInto,
