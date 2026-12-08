@@ -131,6 +131,49 @@ fn the_leaf_survives_in_the_source_chain() {
     assert!(saw_leaf, "the leaf rejection must be reachable by downcast");
 }
 
+/// An enum that unions two classifiers of its own, each variant with
+/// `from`. One *generic* bridge per variant would overlap the next
+/// (`E0119`), so each gets a concrete one — which is exactly the reach the
+/// plain `From` impls had, and what a call site naming the enum relies on.
+#[derive(Debug, errlanes::Classify)]
+enum ProjectedOutstanding {
+    #[classify(delegate, from)]
+    #[error("{0}")]
+    Overflow(ReportAmountOverflow),
+    #[classify(fatal(CorruptState), from)]
+    #[error("a stored projection could not be read")]
+    Stored(#[source] std::io::Error),
+}
+
+fn wrapped() -> Result<u64, ReportAmountOverflow> {
+    checked_mul().classify::<ReportAmountOverflow>()
+}
+
+fn stored() -> Result<u64, std::io::Error> {
+    Err(std::io::Error::other("short read"))
+}
+
+#[test]
+fn each_from_variant_of_an_enum_is_reachable_by_classify() {
+    fn project() -> Result<(), Fault<lanes!(Fatal)>> {
+        assert!(wrapped().classify::<ProjectedOutstanding>().is_err());
+        assert!(stored().classify::<ProjectedOutstanding>().is_err());
+        Ok(())
+    }
+    project().unwrap();
+
+    // Still only one hop per variant: the enum's own bridges are concrete,
+    // so a leaf of the union two hops below does *not* reach it, exactly as
+    // its `From` impls did not.
+    match wrapped()
+        .classify::<ProjectedOutstanding>()
+        .expect_err("the multiplication rejected")
+    {
+        ProjectedOutstanding::Overflow(_) => {}
+        other => panic!("expected Overflow, got {other:?}"),
+    }
+}
+
 /// A classifier whose `From` a derive could never write — siblings to fill,
 /// a context string to build — bridges its own hand-written `From` with
 /// `classify_from(..)`, and `.classify::<W>()` keeps reaching it.
