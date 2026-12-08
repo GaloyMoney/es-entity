@@ -134,6 +134,20 @@ impl OrderItems {
     }
 }
 
+/// `{Entity}WriteError`'s `From<sqlx::Error>` dispatches on the constraint
+/// that fired, so no derive could have written it — the generated type
+/// bridges it to `errlanes::ClassifyFrom` itself, which is what keeps the
+/// documented `.classify::<{Entity}WriteError>()` on a hand-written query
+/// (book/src/repo-errors.md) compiling in every consumer. Checked here at
+/// compile time, since it needs no database.
+fn _hand_written_query_can_classify(
+    result: Result<sqlx::postgres::PgQueryResult, sqlx::Error>,
+) -> Result<(), es_entity::RepoWriteError<UserConstraintViolation>> {
+    use es_entity::errlanes::ResultExt;
+    result.classify::<UserWriteError>()?;
+    Ok(())
+}
+
 fn rejected(
     err: es_entity::RepoWriteError<ProfileConstraintViolation>,
 ) -> ProfileConstraintViolation {
