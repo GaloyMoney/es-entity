@@ -1,0 +1,6 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": { "vc_classify_from_W": { "prover": "alt-ergo", "time": 0.004 } }
+  }
+}

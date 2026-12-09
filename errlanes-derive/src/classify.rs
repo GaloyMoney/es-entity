@@ -475,10 +475,15 @@ fn classify_from_impl(
                 quote! { let value: #field_ty = From::from(error); },
                 // The hop's own outcome is whatever the payload type's `From`
                 // promises, so the contract quantifies over it rather than
-                // naming a value this impl cannot know.
+                // naming a value this impl cannot know. `postcondition` is
+                // spelled as a trait call, not a method call: it comes from
+                // `FnExt`, and a derive cannot import a trait into the
+                // crate it expands in.
                 quote! {
                     exists<value: #field_ty>
-                        <#field_ty as From<#src>>::from.postcondition((error,), value)
+                        ::creusot_std::std::ops::FnExt::postcondition(
+                            <#field_ty as From<#src>>::from, (error,), value
+                        )
                         && result == #build
                 },
             )
