@@ -10,7 +10,7 @@ errlanes = { path = "../../..", features = ["derive"] }
 
 # Only `cargo creusot` sets cfg(creusot); a normal build has no creusot-std.
 [target.'cfg(creusot)'.dependencies]
-creusot-std = "0.15.0"
+creusot-std = "0.16.0"
 
 [lints.rust]
 unexpected_cfgs = { level = "warn", check-cfg = ['cfg(creusot)'] }
