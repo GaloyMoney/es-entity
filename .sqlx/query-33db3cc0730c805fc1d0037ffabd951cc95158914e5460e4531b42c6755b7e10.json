@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS (SELECT id FROM subscribers WHERE email IS NOT DISTINCT FROM $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, p.payload as \"forgettable_payload?\" FROM entities i JOIN subscriber_events e ON i.id = e.id LEFT JOIN subscribers_forgettable_payloads p ON e.id = p.entity_id AND e.sequence = p.sequence ORDER BY i.id, e.sequence",
+  "query": "WITH entities AS (SELECT id FROM account_holders WHERE email = $1 AND deleted = FALSE) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, p.payload as \"forgettable_payload?\" FROM entities i JOIN account_holder_events e ON i.id = e.id LEFT JOIN account_holders_forgettable_payloads p ON e.id = p.entity_id AND e.sequence = p.sequence ORDER BY i.id, e.sequence",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "subscribers",
+            "table": "account_holders",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "subscriber_events",
+            "table": "account_holder_events",
             "name": "sequence"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "subscriber_events",
+            "table": "account_holder_events",
             "name": "event"
           }
         }
@@ -48,7 +48,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "subscriber_events",
+            "table": "account_holder_events",
             "name": "recorded_at"
           }
         }
@@ -59,7 +59,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "subscribers_forgettable_payloads",
+            "table": "account_holders_forgettable_payloads",
             "name": "payload"
           }
         }
@@ -80,5 +80,5 @@
       false
     ]
   },
-  "hash": "38c50dad01ed888f0446d441d79621f11d0b3e6e9d79692d114d13ba97ae973b"
+  "hash": "33db3cc0730c805fc1d0037ffabd951cc95158914e5460e4531b42c6755b7e10"
 }

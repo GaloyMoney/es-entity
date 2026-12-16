@@ -1,18 +1,13 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS (SELECT id FROM subscribers WHERE email IS NOT DISTINCT FROM $1 AND deleted = FALSE) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, p.payload as \"forgettable_payload?\" FROM entities i JOIN subscriber_events e ON i.id = e.id LEFT JOIN subscribers_forgettable_payloads p ON e.id = p.entity_id AND e.sequence = p.sequence ORDER BY i.id, e.sequence",
+  "query": "WITH entities AS ((SELECT group_id, id FROM lookups WHERE (group_id = $1) AND (id > $3) AND ($3 IS NOT NULL) ORDER BY id ASC LIMIT $2) UNION ALL (SELECT group_id, id FROM lookups WHERE (group_id = $1) AND ($3 IS NULL) ORDER BY id ASC LIMIT $2) ORDER BY id ASC LIMIT $2) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $4 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN lookup_events e ON i.id = e.id ORDER BY i.id asc, i.id, e.sequence",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "entity_id!: Repo__Id",
         "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "subscribers",
-            "name": "id"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 1,
@@ -20,7 +15,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "subscriber_events",
+            "table": "lookup_events",
             "name": "sequence"
           }
         }
@@ -31,7 +26,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "subscriber_events",
+            "table": "lookup_events",
             "name": "event"
           }
         }
@@ -48,7 +43,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "subscriber_events",
+            "table": "lookup_events",
             "name": "recorded_at"
           }
         }
@@ -57,28 +52,25 @@
         "ordinal": 5,
         "name": "forgettable_payload?",
         "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "subscribers_forgettable_payloads",
-            "name": "payload"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
+        "Uuid",
+        "Int8",
+        "Uuid",
         "Bool"
       ]
     },
     "nullable": [
-      false,
+      null,
       false,
       false,
       null,
       false,
-      false
+      null
     ]
   },
-  "hash": "59ff704a8ae91408a6b7faea74a91da718b608cc59e5467c46fba65f84333bf9"
+  "hash": "6aa820d1e946c92928b6f2764689f64495e35c5c5618ce8627aaf50ab65705c1"
 }

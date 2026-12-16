@@ -157,16 +157,10 @@ impl ToTokens for FindByFn<'_> {
                     Span::call_site(),
                 );
 
-                let filter_op = if self.column.is_optional() {
-                    "IS NOT DISTINCT FROM"
-                } else {
-                    "="
-                };
                 let query = format!(
-                    r#"SELECT id FROM {} WHERE {} {} $1{}"#,
+                    r#"SELECT id FROM {} WHERE {} = $1{}"#,
                     self.table_name,
                     column_name,
-                    filter_op,
                     if delete == DeleteOption::No {
                         self.delete.not_deleted_condition()
                     } else {
@@ -220,10 +214,9 @@ impl ToTokens for FindByFn<'_> {
                 let fetch_optional_call = if let Some(scope) = &self.scope {
                     scope.dispatch(quote! { #es_query_call.#fetch_method(op).await? }, |col| {
                         let scoped_query = format!(
-                            r#"SELECT id FROM {} WHERE {} {} $1 AND {}{}"#,
+                            r#"SELECT id FROM {} WHERE {} = $1 AND {}{}"#,
                             self.table_name,
                             column_name,
-                            filter_op,
                             col.predicate(2),
                             if delete == DeleteOption::No {
                                 self.delete.not_deleted_condition()
@@ -351,6 +344,7 @@ impl ToTokens for FindByFn<'_> {
 
 #[cfg(test)]
 mod tests {
+    use super::super::scope::ScopeCol;
     use super::*;
     use proc_macro2::Span;
     use syn::Ident;
@@ -792,5 +786,129 @@ mod tests {
         };
 
         assert_eq!(tokens.to_string(), expected.to_string());
+    }
+
+    /// Whitespace-insensitive token comparison: `quote!` and `syn::parse_str`
+    /// space `>>` differently.
+    fn squash(s: &str) -> String {
+        s.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    fn occurrences(out: &str, tokens: TokenStream) -> usize {
+        squash(out).matches(&squash(&tokens.to_string())).count()
+    }
+
+    fn find_by_tokens(column_ty: &str, scope: Option<ScopeInfo<'_>>) -> String {
+        let column = Column::new(
+            syn::Ident::new("locator", Span::call_site()),
+            syn::parse_str(column_ty).unwrap(),
+        );
+        let entity = Ident::new("Entity", Span::call_site());
+        let find_by = FindByFn {
+            in_op_only: false,
+            prefix: None,
+            column: &column,
+            entity: &entity,
+            table_name: "entities",
+            delete: DeleteOption::No,
+            any_nested: false,
+            post_hydrate_hook: false,
+            forgettable_table_name: None,
+            snapshot_table_name: None,
+            scope,
+            #[cfg(feature = "instrument")]
+            repo_name_snake: "test_repo".to_string(),
+        };
+        let mut tokens = TokenStream::new();
+        find_by.to_tokens(&mut tokens);
+        tokens.to_string()
+    }
+
+    /// An `Option<T>` column is looked up by `T`: the SQL is `col = $1`, never
+    /// the null-safe (non-sargable) comparison, and the parameter is the inner
+    /// type.
+    #[test]
+    fn find_by_option_column_takes_the_inner_type() {
+        let out = find_by_tokens("Option<PaymentId>", None);
+
+        assert_eq!(
+            occurrences(
+                &out,
+                quote! { locator: impl std::borrow::Borrow<PaymentId> }
+            ),
+            4,
+            "{out}"
+        );
+        assert!(!out.contains("Borrow < Option"), "{out}");
+        assert_eq!(
+            out.matches("\"SELECT id FROM entities WHERE locator = $1\"")
+                .count(),
+            2,
+            "{out}"
+        );
+        assert_eq!(
+            occurrences(&out, quote! { locator as &PaymentId }),
+            2,
+            "{out}"
+        );
+        assert!(!out.contains("DISTINCT FROM"), "{out}");
+    }
+
+    #[test]
+    fn find_by_option_string_column_takes_asref_str() {
+        let out = find_by_tokens("Option<String>", None);
+
+        assert_eq!(
+            occurrences(&out, quote! { locator: impl std::convert::AsRef<str> }),
+            4,
+            "{out}"
+        );
+        assert_eq!(occurrences(&out, quote! { locator as &str }), 2, "{out}");
+        assert!(out.contains("\"SELECT id FROM entities WHERE locator = $1\""));
+        assert!(!out.contains("DISTINCT FROM"), "{out}");
+    }
+
+    #[test]
+    fn find_by_scoped_option_column_conjoins_the_scope() {
+        let scope_col = syn::Ident::new("partner_id", Span::call_site());
+        let scope = ScopeInfo {
+            scope_ty: syn::Ident::new("EntityScope", Span::call_site()),
+            cols: vec![ScopeCol {
+                variant: syn::Ident::new("PartnerId", Span::call_site()),
+                column_name: &scope_col,
+                column_ty: syn::parse_str("PartnerId").unwrap(),
+            }],
+        };
+        let out = find_by_tokens("Option<String>", Some(scope));
+
+        // `All` arm: the unscoped query. Scoped arm: `col = $1 AND scope = $2`.
+        assert_eq!(
+            out.matches("\"SELECT id FROM entities WHERE locator = $1\"")
+                .count(),
+            2,
+            "{out}"
+        );
+        assert_eq!(
+            out.matches("\"SELECT id FROM entities WHERE locator = $1 AND partner_id = $2\"")
+                .count(),
+            2,
+            "{out}"
+        );
+        assert!(!out.contains("DISTINCT FROM"), "{out}");
+    }
+
+    /// A column whose type is not syntactically `Option` is untouched.
+    #[test]
+    fn find_by_non_option_column_is_unchanged() {
+        let out = find_by_tokens("PaymentId", None);
+        assert_eq!(
+            occurrences(
+                &out,
+                quote! { locator: impl std::borrow::Borrow<PaymentId> }
+            ),
+            4,
+            "{out}"
+        );
+        assert!(out.contains("\"SELECT id FROM entities WHERE locator = $1\""));
     }
 }

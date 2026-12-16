@@ -2,6 +2,7 @@ pub mod client;
 pub mod contact;
 pub mod customer;
 pub mod facility;
+pub mod lookup;
 pub mod meter;
 pub mod order;
 pub mod partner;

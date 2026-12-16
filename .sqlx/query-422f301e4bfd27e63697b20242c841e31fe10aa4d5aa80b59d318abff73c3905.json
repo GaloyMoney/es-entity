@@ -1,18 +1,13 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS (SELECT id FROM tasks WHERE workspace_id IS NOT DISTINCT FROM $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN task_events e ON i.id = e.id ORDER BY i.id, e.sequence",
+  "query": "WITH entities AS ((SELECT id FROM lookups WHERE (id < $2) AND ($2 IS NOT NULL) ORDER BY id DESC LIMIT $1) UNION ALL (SELECT id FROM lookups WHERE ($2 IS NULL) ORDER BY id DESC LIMIT $1) ORDER BY id DESC LIMIT $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $3 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN lookup_events e ON i.id = e.id ORDER BY i.id desc, i.id, e.sequence",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "entity_id!: Repo__Id",
         "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "tasks",
-            "name": "id"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 1,
@@ -20,7 +15,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "sequence"
           }
         }
@@ -31,7 +26,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "event"
           }
         }
@@ -48,7 +43,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "recorded_at"
           }
         }
@@ -62,12 +57,13 @@
     ],
     "parameters": {
       "Left": [
+        "Int8",
         "Uuid",
         "Bool"
       ]
     },
     "nullable": [
-      false,
+      null,
       false,
       false,
       null,
@@ -75,5 +71,5 @@
       null
     ]
   },
-  "hash": "32ca7cd02dfd7492240296d1932bd64c538041b5185504356a3b521dc5b4f720"
+  "hash": "422f301e4bfd27e63697b20242c841e31fe10aa4d5aa80b59d318abff73c3905"
 }

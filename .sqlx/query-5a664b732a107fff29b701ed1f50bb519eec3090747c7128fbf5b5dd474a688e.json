@@ -1,18 +1,13 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS (SELECT id FROM account_holders WHERE email IS NOT DISTINCT FROM $1 AND deleted = FALSE) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, p.payload as \"forgettable_payload?\" FROM entities i JOIN account_holder_events e ON i.id = e.id LEFT JOIN account_holders_forgettable_payloads p ON e.id = p.entity_id AND e.sequence = p.sequence ORDER BY i.id, e.sequence",
+  "query": "WITH entities AS ((SELECT created_at, id FROM lookups WHERE (NOT $1 OR group_id IS NOT DISTINCT FROM $2) AND ((created_at, id) > ($5, $4)) AND ($4 IS NOT NULL) ORDER BY created_at ASC, id ASC LIMIT $3) UNION ALL (SELECT created_at, id FROM lookups WHERE (NOT $1 OR group_id IS NOT DISTINCT FROM $2) AND ($4 IS NULL) ORDER BY created_at ASC, id ASC LIMIT $3) ORDER BY created_at ASC, id ASC LIMIT $3) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $6 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN lookup_events e ON i.id = e.id ORDER BY i.created_at asc, i.id asc, i.id, e.sequence",
   "describe": {
     "columns": [
       {
         "ordinal": 0,
         "name": "entity_id!: Repo__Id",
         "type_info": "Uuid",
-        "origin": {
-          "Table": {
-            "table": "account_holders",
-            "name": "id"
-          }
-        }
+        "origin": "Expression"
       },
       {
         "ordinal": 1,
@@ -20,7 +15,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "account_holder_events",
+            "table": "lookup_events",
             "name": "sequence"
           }
         }
@@ -31,7 +26,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "account_holder_events",
+            "table": "lookup_events",
             "name": "event"
           }
         }
@@ -48,7 +43,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "account_holder_events",
+            "table": "lookup_events",
             "name": "recorded_at"
           }
         }
@@ -57,28 +52,27 @@
         "ordinal": 5,
         "name": "forgettable_payload?",
         "type_info": "Jsonb",
-        "origin": {
-          "Table": {
-            "table": "account_holders_forgettable_payloads",
-            "name": "payload"
-          }
-        }
+        "origin": "Expression"
       }
     ],
     "parameters": {
       "Left": [
-        "Text",
+        "Bool",
+        "Uuid",
+        "Int8",
+        "Uuid",
+        "Timestamptz",
         "Bool"
       ]
     },
     "nullable": [
-      false,
+      null,
       false,
       false,
       null,
       false,
-      false
+      null
     ]
   },
-  "hash": "4d8eef4a7242c8d9fa87319ca4bd4af1fb56bdfa58a75383e5b43882374c80ec"
+  "hash": "5a664b732a107fff29b701ed1f50bb519eec3090747c7128fbf5b5dd474a688e"
 }

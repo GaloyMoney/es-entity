@@ -77,7 +77,7 @@ impl<'a> ListForFn<'a> {
             &format!("filter_{}", self.for_column.name()),
             Span::call_site(),
         );
-        let (_for_column_type, for_impl_expr, _for_access_expr) = self.for_column.ty_for_find_by();
+        let (_for_column_type, for_impl_expr, _for_access_expr) = self.for_column.ty_for_list_for();
 
         for delete in [DeleteOption::No, DeleteOption::Soft] {
             let fn_name = syn::Ident::new(
@@ -155,7 +155,7 @@ impl ToTokens for ListForFn<'_> {
             &format!("filter_{}", self.for_column.name()),
             Span::call_site(),
         );
-        let (for_column_type, for_impl_expr, for_access_expr) = self.for_column.ty_for_find_by();
+        let (for_column_type, for_impl_expr, for_access_expr) = self.for_column.ty_for_list_for();
 
         let destructure_tokens = self.cursor().destructure_tokens();
         let select_columns = cursor.select_columns(Some(for_column_name));
@@ -180,11 +180,14 @@ impl ToTokens for ListForFn<'_> {
                 Span::call_site(),
             );
 
-            let filter_op = if self.for_column.is_optional() {
-                "IS NOT DISTINCT FROM"
-            } else {
-                "="
-            };
+            // A column declared `Option<T>` is filtered by `Option<T>`: `Some(v)`
+            // selects `col = v`, `None` selects `col IS NULL`. Neither is
+            // expressible as one sargable string (the null-safe comparison
+            // defeats every btree index; an `OR` loses the index order), so
+            // two queries are generated and chosen at run time. A forgettable
+            // column is also stored as `Option<_>` but is filtered by its
+            // inner type, so it only has the value arm.
+            let takes_option = self.for_column.is_optional() && !self.for_column.is_forgettable();
 
             let forgettable_tbl_arg = if let Some(tbl) = self.forgettable_table_name {
                 quote! { forgettable_tbl = #tbl, }
@@ -221,14 +224,21 @@ impl ToTokens for ListForFn<'_> {
                 }
             };
 
-            let build_query_arms = |scope: Option<&ScopeCol>| -> TokenStream {
+            // `null_arm` selects the `col IS NULL` variant, which binds no
+            // filter parameter: every later `$k` is one lower than in the
+            // value arm.
+            let build_query_arms = |scope: Option<&ScopeCol>, null_arm: bool| -> TokenStream {
                 let mut query_arms = TokenStream::new();
-                let offset = if scope.is_some() { 2 } else { 1 };
+                let filter_params: u32 = if null_arm { 0 } else { 1 };
+                let offset = filter_params + u32::from(scope.is_some());
                 for ascending in [true, false] {
-                    let mut leading: Vec<String> =
-                        vec![format!("({for_column_name} {filter_op} $1)")];
+                    let mut leading: Vec<String> = vec![if null_arm {
+                        format!("({for_column_name} IS NULL)")
+                    } else {
+                        format!("({for_column_name} = $1)")
+                    }];
                     if let Some(scope) = scope {
-                        leading.push(scope.predicate(2));
+                        leading.push(scope.predicate(filter_params + 1));
                     }
                     let mut trailing: Vec<String> = Vec::new();
                     if delete == DeleteOption::No
@@ -248,8 +258,13 @@ impl ToTokens for ListForFn<'_> {
                     );
                     let cursor_args = cursor.cursor_arg_tokens();
                     let scope_args = scope.map(|s| s.arg_tokens()).unwrap_or_default();
+                    let filter_arg = if null_arm {
+                        quote! {}
+                    } else {
+                        quote! { #filter_arg_name as &#for_column_type, }
+                    };
                     let args = quote! {
-                        #filter_arg_name as &#for_column_type,
+                        #filter_arg
                         #scope_args
                         (first + 1) as i64,
                         #cursor_args
@@ -268,34 +283,39 @@ impl ToTokens for ListForFn<'_> {
                 }
                 query_arms
             };
-            let query_arms = build_query_arms(None);
+            // The direction match for one scope arm (or the unscoped query).
+            let build_match = |scope: Option<&ScopeCol>| -> TokenStream {
+                let value_arms = build_query_arms(scope, false);
+                if takes_option {
+                    let null_arms = build_query_arms(scope, true);
+                    quote! {
+                        if #filter_arg_name.is_some() {
+                            match direction {
+                                #value_arms
+                            }
+                        } else {
+                            match direction {
+                                #null_arms
+                            }
+                        }
+                    }
+                } else {
+                    quote! {
+                        match direction {
+                            #value_arms
+                        }
+                    }
+                }
+            };
 
             let (scope_fn_arg, scope_fn_pass, scope_convert) = match &self.scope {
                 Some(scope) => (scope.fn_arg(), scope.fn_pass(), scope.convert()),
                 None => (quote! {}, quote! {}, quote! {}),
             };
             let match_expr = if let Some(scope) = &self.scope {
-                scope.dispatch(
-                    quote! {
-                        match direction {
-                            #query_arms
-                        }
-                    },
-                    |col| {
-                        let scoped_query_arms = build_query_arms(Some(col));
-                        quote! {
-                            match direction {
-                                #scoped_query_arms
-                            }
-                        }
-                    },
-                )
+                scope.dispatch(build_match(None), |col| build_match(Some(col)))
             } else {
-                quote! {
-                    match direction {
-                        #query_arms
-                    }
-                }
+                build_match(None)
             };
 
             #[cfg(feature = "instrument")]
@@ -616,5 +636,137 @@ mod tests {
         };
 
         assert_eq!(tokens.to_string(), expected.to_string());
+    }
+
+    fn option_list_for_tokens(for_column_ty: &str, scope: Option<ScopeInfo<'_>>) -> String {
+        let entity = Ident::new("Entity", Span::call_site());
+        let id = syn::Ident::new("EntityId", proc_macro2::Span::call_site());
+        let by_column = Column::for_id(syn::parse_str("EntityId").unwrap());
+        let for_column = Column::new(
+            syn::Ident::new("workspace_id", proc_macro2::Span::call_site()),
+            syn::parse_str(for_column_ty).unwrap(),
+        );
+
+        let list_for = ListForFn {
+            in_op_only: false,
+            ignore_prefix: None,
+            entity: &entity,
+            id: &id,
+            for_column: &for_column,
+            by_column: &by_column,
+            table_name: "entities",
+            delete: DeleteOption::No,
+            cursor_mod: Ident::new("cursor_mod", Span::call_site()),
+            post_hydrate_hook: false,
+            forgettable_table_name: None,
+            snapshot_table_name: None,
+            scope,
+            #[cfg(feature = "instrument")]
+            repo_name_snake: "test_repo".to_string(),
+        };
+        let mut tokens = TokenStream::new();
+        list_for.to_tokens(&mut tokens);
+        tokens.to_string()
+    }
+
+    /// Whitespace-insensitive token comparison: `quote!` and `syn::parse_str`
+    /// space `>>` differently.
+    fn squash(s: &str) -> String {
+        s.chars().filter(|c| !c.is_whitespace()).collect()
+    }
+
+    fn occurrences(out: &str, tokens: TokenStream) -> usize {
+        squash(out).matches(&squash(&tokens.to_string())).count()
+    }
+
+    /// An `Option<T>` filter column picks its query at run time: `Some` binds
+    /// `col = $1`; `None` is `col IS NULL` with no filter parameter, so the
+    /// limit and cursor parameters are one lower.
+    #[test]
+    fn list_for_option_column_emits_value_and_null_arms() {
+        let out = option_list_for_tokens("Option<WorkspaceId>", None);
+
+        // The parameter keeps its `Option<T>` type.
+        assert_eq!(
+            occurrences(
+                &out,
+                quote! { filter_workspace_id: impl std::borrow::Borrow<Option<WorkspaceId>> }
+            ),
+            2,
+            "{out}"
+        );
+        // Run-time choice between the two query shapes.
+        assert_eq!(
+            occurrences(&out, quote! { if filter_workspace_id.is_some() }),
+            1,
+            "{out}"
+        );
+
+        // Value arm, ascending.
+        assert!(out.contains(
+            "\"(SELECT workspace_id, id FROM entities WHERE (workspace_id = $1) AND (id > $3) AND ($3 IS NOT NULL) ORDER BY id ASC LIMIT $2) UNION ALL (SELECT workspace_id, id FROM entities WHERE (workspace_id = $1) AND ($3 IS NULL) ORDER BY id ASC LIMIT $2) ORDER BY id ASC LIMIT $2\""
+        ), "{out}");
+        // Null arm, ascending: no filter parameter, everything shifts down by one.
+        assert!(out.contains(
+            "\"(SELECT workspace_id, id FROM entities WHERE (workspace_id IS NULL) AND (id > $2) AND ($2 IS NOT NULL) ORDER BY id ASC LIMIT $1) UNION ALL (SELECT workspace_id, id FROM entities WHERE (workspace_id IS NULL) AND ($2 IS NULL) ORDER BY id ASC LIMIT $1) ORDER BY id ASC LIMIT $1\""
+        ), "{out}");
+        // Null arm, descending.
+        assert!(out.contains(
+            "\"(SELECT workspace_id, id FROM entities WHERE (workspace_id IS NULL) AND (id < $2) AND ($2 IS NOT NULL) ORDER BY id DESC LIMIT $1) UNION ALL (SELECT workspace_id, id FROM entities WHERE (workspace_id IS NULL) AND ($2 IS NULL) ORDER BY id DESC LIMIT $1) ORDER BY id DESC LIMIT $1\""
+        ), "{out}");
+
+        // The filter is bound by the two value arms only.
+        assert_eq!(
+            occurrences(&out, quote! { filter_workspace_id as &Option<WorkspaceId> }),
+            2,
+            "{out}"
+        );
+        assert!(!out.contains("DISTINCT FROM"), "{out}");
+    }
+
+    /// In a scoped repo the null arm's scope predicate moves to `$1`.
+    #[test]
+    fn list_for_option_column_scoped_null_arm_renumbers_scope_param() {
+        let scope_col = syn::Ident::new("partner_id", Span::call_site());
+        let scope_ty: syn::Type = syn::parse_str("PartnerId").unwrap();
+        let scope = ScopeInfo {
+            scope_ty: syn::Ident::new("EntityScope", Span::call_site()),
+            cols: vec![ScopeCol {
+                variant: syn::Ident::new("PartnerId", Span::call_site()),
+                column_name: &scope_col,
+                column_ty: scope_ty,
+            }],
+        };
+        let out = option_list_for_tokens("Option<WorkspaceId>", Some(scope));
+
+        // Value arm: filter $1, scope $2, limit $3, cursor $4.
+        assert!(out.contains(
+            "\"(SELECT workspace_id, id FROM entities WHERE (workspace_id = $1) AND partner_id = $2 AND (id > $4) AND ($4 IS NOT NULL) ORDER BY id ASC LIMIT $3) UNION ALL (SELECT workspace_id, id FROM entities WHERE (workspace_id = $1) AND partner_id = $2 AND ($4 IS NULL) ORDER BY id ASC LIMIT $3) ORDER BY id ASC LIMIT $3\""
+        ), "{out}");
+        // Null arm: scope $1, limit $2, cursor $3.
+        assert!(out.contains(
+            "\"(SELECT workspace_id, id FROM entities WHERE (workspace_id IS NULL) AND partner_id = $1 AND (id > $3) AND ($3 IS NOT NULL) ORDER BY id ASC LIMIT $2) UNION ALL (SELECT workspace_id, id FROM entities WHERE (workspace_id IS NULL) AND partner_id = $1 AND ($3 IS NULL) ORDER BY id ASC LIMIT $2) ORDER BY id ASC LIMIT $2\""
+        ), "{out}");
+        assert!(!out.contains("DISTINCT FROM"), "{out}");
+    }
+
+    /// A forgettable column is stored as `Option<_>` but filtered by its inner
+    /// type, so it has only the value arm and no `None` question.
+    #[test]
+    fn list_for_forgettable_column_has_only_the_value_arm() {
+        let out = option_list_for_tokens("Forgettable<WorkspaceId>", None);
+
+        assert_eq!(
+            occurrences(
+                &out,
+                quote! { filter_workspace_id: impl std::borrow::Borrow<WorkspaceId> }
+            ),
+            2,
+            "{out}"
+        );
+        assert!(!out.contains("is_some"), "{out}");
+        assert!(!out.contains("IS NULL) AND (id"), "{out}");
+        assert!(out.contains("(workspace_id = $1)"), "{out}");
+        assert!(!out.contains("DISTINCT FROM"), "{out}");
     }
 }
