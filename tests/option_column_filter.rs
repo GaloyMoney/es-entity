@@ -9,9 +9,9 @@ use sqlx::PgPool;
 /// - workspace_id: Option<WorkspaceId>, list_for by(id) — paired with id sort
 /// - status: String, list_for by(created_at) — NOT paired with id sort
 ///
-/// The individual list_for_workspace_id_by_id method uses
-/// `IS NOT DISTINCT FROM` for the Option column, so passing None
-/// correctly matches only NULL rows.
+/// The individual list_for_workspace_id_by_id method takes an `Option` for the
+/// Option column: `Some(v)` queries `workspace_id = v` and `None` queries
+/// `workspace_id IS NULL`, so passing None matches only NULL rows.
 ///
 /// For list_for_filters, `Option<Option<WorkspaceId>>` has three cases:
 /// - None (outer)        → don't filter → match ALL rows
@@ -146,7 +146,8 @@ async fn list_for_filters_some_value_filters_correctly() -> anyhow::Result<()> {
 /// Regression test: list_for_workspace_id_by_id(None) should match only
 /// NULL rows. Before the fix, `WHERE workspace_id = $1` with $1=NULL
 /// produced `workspace_id = NULL` which is always NULL/FALSE in SQL.
-/// Now uses `IS NOT DISTINCT FROM` for Option columns.
+/// Now `None` selects `workspace_id IS NULL` (and `Some(v)` selects
+/// `workspace_id = v`), so each form can use an index on the column.
 #[tokio::test]
 async fn list_for_column_none_matches_only_null_rows() -> anyhow::Result<()> {
     let pool = helpers::init_pool().await?;
@@ -166,7 +167,7 @@ async fn list_for_column_none_matches_only_null_rows() -> anyhow::Result<()> {
 
     // Call list_for_workspace_id_by_id directly with None
     // Before fix: WHERE workspace_id = NULL → no matches
-    // After fix: WHERE workspace_id IS NOT DISTINCT FROM NULL → matches NULL rows
+    // After fix: WHERE workspace_id IS NULL → matches NULL rows
     let result = tasks
         .list_for_workspace_id_by_id(
             None::<WorkspaceId>,

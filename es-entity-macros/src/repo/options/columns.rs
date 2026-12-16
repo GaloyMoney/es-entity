@@ -1069,6 +1069,20 @@ impl Column {
         proc_macro2::TokenStream,
         proc_macro2::TokenStream,
     ) {
+        self.ty_for_list_for()
+    }
+
+    /// The `(bind type, parameter type, access expr)` of the
+    /// `list_for_{col}_by_{sort}` filter argument. An `Option<T>` column keeps
+    /// `Option<T>` (`None` selects the NULL rows); only a `Forgettable<Inner>`
+    /// column is unwrapped to `Inner`.
+    pub fn ty_for_list_for(
+        &self,
+    ) -> (
+        syn::Type,
+        proc_macro2::TokenStream,
+        proc_macro2::TokenStream,
+    ) {
         // A `Forgettable<Inner>` column stores `Option<Inner>` but is queried by
         // `Inner` (identical ergonomics to a naked `Inner` column). Unwrap the
         // synthesised `Option<..>` back to the inner type for the lookup param.

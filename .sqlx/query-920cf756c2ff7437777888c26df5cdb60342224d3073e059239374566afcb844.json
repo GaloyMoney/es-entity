@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS ((SELECT reference, id FROM transfers WHERE (reference IS NOT DISTINCT FROM $1) AND (id > $3) AND ($3 IS NOT NULL) ORDER BY id ASC LIMIT $2) UNION ALL (SELECT reference, id FROM transfers WHERE (reference IS NOT DISTINCT FROM $1) AND ($3 IS NULL) ORDER BY id ASC LIMIT $2) ORDER BY id ASC LIMIT $2) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $4 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN transfer_events e ON i.id = e.id ORDER BY i.id asc, i.id, e.sequence",
+  "query": "WITH entities AS ((SELECT workspace_id, id FROM tasks WHERE (workspace_id IS NULL) AND (id > $2) AND ($2 IS NOT NULL) ORDER BY id ASC LIMIT $1) UNION ALL (SELECT workspace_id, id FROM tasks WHERE (workspace_id IS NULL) AND ($2 IS NULL) ORDER BY id ASC LIMIT $1) ORDER BY id ASC LIMIT $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $3 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN task_events e ON i.id = e.id ORDER BY i.id asc, i.id, e.sequence",
   "describe": {
     "columns": [
       {
@@ -15,7 +15,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "transfer_events",
+            "table": "task_events",
             "name": "sequence"
           }
         }
@@ -26,7 +26,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "transfer_events",
+            "table": "task_events",
             "name": "event"
           }
         }
@@ -43,7 +43,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "transfer_events",
+            "table": "task_events",
             "name": "recorded_at"
           }
         }
@@ -57,7 +57,6 @@
     ],
     "parameters": {
       "Left": [
-        "Text",
         "Int8",
         "Uuid",
         "Bool"
@@ -72,5 +71,5 @@
       null
     ]
   },
-  "hash": "f49cb2380d20ab0461d4474bc200dfc3e2dd024720bb82fe269435ee799b9880"
+  "hash": "920cf756c2ff7437777888c26df5cdb60342224d3073e059239374566afcb844"
 }

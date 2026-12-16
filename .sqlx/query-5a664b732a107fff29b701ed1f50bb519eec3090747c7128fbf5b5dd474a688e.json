@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS ((SELECT workspace_id, id FROM tasks WHERE (workspace_id IS NOT DISTINCT FROM $1) AND (id < $3) AND ($3 IS NOT NULL) ORDER BY id DESC LIMIT $2) UNION ALL (SELECT workspace_id, id FROM tasks WHERE (workspace_id IS NOT DISTINCT FROM $1) AND ($3 IS NULL) ORDER BY id DESC LIMIT $2) ORDER BY id DESC LIMIT $2) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $4 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN task_events e ON i.id = e.id ORDER BY i.id desc, i.id, e.sequence",
+  "query": "WITH entities AS ((SELECT created_at, id FROM lookups WHERE (NOT $1 OR group_id IS NOT DISTINCT FROM $2) AND ((created_at, id) > ($5, $4)) AND ($4 IS NOT NULL) ORDER BY created_at ASC, id ASC LIMIT $3) UNION ALL (SELECT created_at, id FROM lookups WHERE (NOT $1 OR group_id IS NOT DISTINCT FROM $2) AND ($4 IS NULL) ORDER BY created_at ASC, id ASC LIMIT $3) ORDER BY created_at ASC, id ASC LIMIT $3) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $6 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN lookup_events e ON i.id = e.id ORDER BY i.created_at asc, i.id asc, i.id, e.sequence",
   "describe": {
     "columns": [
       {
@@ -15,7 +15,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "sequence"
           }
         }
@@ -26,7 +26,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "event"
           }
         }
@@ -43,7 +43,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "recorded_at"
           }
         }
@@ -57,9 +57,11 @@
     ],
     "parameters": {
       "Left": [
+        "Bool",
         "Uuid",
         "Int8",
         "Uuid",
+        "Timestamptz",
         "Bool"
       ]
     },
@@ -72,5 +74,5 @@
       null
     ]
   },
-  "hash": "5155b17d7f042a223493e9f4bb226bd4d74c2eabd11166e61d57b707c3a2a911"
+  "hash": "5a664b732a107fff29b701ed1f50bb519eec3090747c7128fbf5b5dd474a688e"
 }

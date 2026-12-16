@@ -119,3 +119,20 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 ```
+
+## Filtering on a nullable column
+
+When the filter column is declared as `ty = "Option<T>"`, the filter argument is an `Option<T>` too:
+
+- `Some(value)` selects the rows where the column equals `value`.
+- `None` selects the rows where the column is `NULL`.
+
+```rust,ignore
+// rows whose `workspace_id` is `ws`
+repo.list_for_workspace_id_by_id(Some(ws), Default::default(), Default::default()).await?;
+// rows whose `workspace_id` is NULL
+repo.list_for_workspace_id_by_id(None, Default::default(), Default::default()).await?;
+```
+
+The two forms run two different queries (`column = $1` and `column IS NULL`), chosen at run time.
+Both are plain index conditions, so an index that leads with the column serves both of them in index order.
