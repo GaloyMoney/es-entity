@@ -1,3 +1,11 @@
+# [cala release v0.24.4](https://github.com/GaloyMoney/cala/releases/tag/0.24.4)
+
+
+
+### Bug Fixes
+
+- Sargable lookups on Option<T> columns (find_by takes T; list_for uses = / IS NULL) (#323)
+
 # [cala release v0.24.3](https://github.com/GaloyMoney/cala/releases/tag/0.24.3)
 
 
