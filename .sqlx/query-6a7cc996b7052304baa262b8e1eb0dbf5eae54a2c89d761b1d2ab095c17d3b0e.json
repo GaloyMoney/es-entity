@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS (SELECT id FROM lookups WHERE locator IS NOT DISTINCT FROM $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN lookup_events e ON i.id = e.id ORDER BY i.id, e.sequence",
+  "query": "WITH entities AS (SELECT id FROM account_holders WHERE email = $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, p.payload as \"forgettable_payload?\" FROM entities i JOIN account_holder_events e ON i.id = e.id LEFT JOIN account_holders_forgettable_payloads p ON e.id = p.entity_id AND e.sequence = p.sequence ORDER BY i.id, e.sequence",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "lookups",
+            "table": "account_holders",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "lookup_events",
+            "table": "account_holder_events",
             "name": "sequence"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "lookup_events",
+            "table": "account_holder_events",
             "name": "event"
           }
         }
@@ -48,7 +48,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "lookup_events",
+            "table": "account_holder_events",
             "name": "recorded_at"
           }
         }
@@ -57,7 +57,12 @@
         "ordinal": 5,
         "name": "forgettable_payload?",
         "type_info": "Jsonb",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "account_holders_forgettable_payloads",
+            "name": "payload"
+          }
+        }
       }
     ],
     "parameters": {
@@ -72,8 +77,8 @@
       false,
       null,
       false,
-      null
+      false
     ]
   },
-  "hash": "b6b8f13f4b8f1458add4619589a019bf82314e3c86b5e449052bff3e782676dc"
+  "hash": "6a7cc996b7052304baa262b8e1eb0dbf5eae54a2c89d761b1d2ab095c17d3b0e"
 }

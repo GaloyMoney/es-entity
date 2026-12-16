@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS (SELECT id FROM tasks WHERE workspace_id IS NOT DISTINCT FROM $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN task_events e ON i.id = e.id ORDER BY i.id, e.sequence",
+  "query": "WITH entities AS (SELECT id FROM lookups WHERE group_id = $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN lookup_events e ON i.id = e.id ORDER BY i.id, e.sequence",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "tasks",
+            "table": "lookups",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "sequence"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "event"
           }
         }
@@ -48,7 +48,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "task_events",
+            "table": "lookup_events",
             "name": "recorded_at"
           }
         }
@@ -75,5 +75,5 @@
       null
     ]
   },
-  "hash": "32ca7cd02dfd7492240296d1932bd64c538041b5185504356a3b521dc5b4f720"
+  "hash": "8982209e7d1016f6b3ecd0c379907d860acc79be4f30167b4a879ce0a6132569"
 }

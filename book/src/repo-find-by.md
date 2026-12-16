@@ -73,3 +73,17 @@ async fn main() -> anyhow::Result<()> {
     Ok(())
 }
 ```
+
+## Nullable columns
+
+A column declared as `ty = "Option<T>"` is looked up by its inner type `T`, not by `Option<T>`:
+
+```rust,ignore
+// column: locator(ty = "Option<String>")
+let payment = repo.find_by_locator("loc-123").await?;
+let maybe = repo.maybe_find_by_locator("loc-123").await?;
+```
+
+The lookup is `WHERE locator = $1`, so a plain index (or a partial unique index `WHERE locator IS NOT NULL`) on the column serves it.
+Rows where the column is `NULL` are never returned by `find_by`: a `NULL` is not a value you can look an entity up by.
+To list the rows where the column is `NULL`, declare the column with `list_for` and call `list_for_<column>_by_<sort>(None, ..)`.

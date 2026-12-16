@@ -1062,6 +1062,11 @@ impl Column {
         &self.opts.ty
     }
 
+    /// The `(bind type, parameter type, access expr)` of the
+    /// `find_by_{col}` argument. A column declared `Option<Inner>` (and a
+    /// `Forgettable<Inner>` column, stored as `Option<Inner>`) is looked up by
+    /// `Inner`: the query is `col = $1`, so a NULL row is never found and
+    /// "rows where it is NULL" is spelled `list_for_{col}_by_{sort}(None, ..)`.
     pub fn ty_for_find_by(
         &self,
     ) -> (
@@ -1069,7 +1074,7 @@ impl Column {
         proc_macro2::TokenStream,
         proc_macro2::TokenStream,
     ) {
-        self.ty_for_list_for()
+        lookup_param(option_inner(self.ty()).unwrap_or_else(|| self.ty().clone()))
     }
 
     /// The `(bind type, parameter type, access expr)` of the
@@ -1091,21 +1096,7 @@ impl Column {
         } else {
             self.ty().clone()
         };
-        if let syn::Type::Path(type_path) = &query_ty
-            && type_path.path.is_ident("String")
-        {
-            (
-                syn::parse_quote! { str },
-                quote! { impl std::convert::AsRef<str> },
-                quote! { as_ref() },
-            )
-        } else {
-            (
-                query_ty.clone(),
-                quote! { impl std::borrow::Borrow<#query_ty> },
-                quote! { borrow() },
-            )
-        }
+        lookup_param(query_ty)
     }
 
     pub fn accessor(&self) -> proc_macro2::TokenStream {
@@ -1266,6 +1257,33 @@ pub fn substitute_value_placeholder(pred: &str, k: u32) -> Option<String> {
     found.then_some(out)
 }
 
+/// The `(bind type, parameter type, access expr)` of a lookup argument whose
+/// value type is `query_ty`: `String` is taken as `impl AsRef<str>`, anything
+/// else as `impl Borrow<query_ty>`.
+fn lookup_param(
+    query_ty: syn::Type,
+) -> (
+    syn::Type,
+    proc_macro2::TokenStream,
+    proc_macro2::TokenStream,
+) {
+    if let syn::Type::Path(type_path) = &query_ty
+        && type_path.path.is_ident("String")
+    {
+        (
+            syn::parse_quote! { str },
+            quote! { impl std::convert::AsRef<str> },
+            quote! { as_ref() },
+        )
+    } else {
+        (
+            query_ty.clone(),
+            quote! { impl std::borrow::Borrow<#query_ty> },
+            quote! { borrow() },
+        )
+    }
+}
+
 /// If `ty` is `Option<Inner>`, returns `Inner`; otherwise `None`.
 fn option_inner(ty: &syn::Type) -> Option<syn::Type> {
     if let syn::Type::Path(type_path) = ty
@@ -1307,9 +1325,8 @@ struct ColumnOpts {
     list_by: Option<bool>,
     /// Opt-in flag for columns whose Rust type is not syntactically `Option<T>`
     /// but whose underlying SQL column is nullable. When set, the macro emits
-    /// the same nullable-aware cursor SQL (`IS NOT DISTINCT FROM`, `NULLS
-    /// FIRST/LAST` ordering, direction-aware NULL fallback) as it would for an
-    /// `Option<T>` column. The Rust type itself must implement `sqlx::Encode`
+    /// the same nullable-aware cursor SQL (`NULLS FIRST/LAST` ordering,
+    /// direction-aware NULL fallback) as it would for an `Option<T>` column. The Rust type itself must implement `sqlx::Encode`
     /// in a way that maps to a nullable database column — typically by
     /// encoding one variant as `IsNull::Yes` or by exposing a `Type::type_info`
     /// matching `Option<Inner>`.

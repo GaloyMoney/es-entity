@@ -144,6 +144,65 @@ async fn list_for_option_column_value_and_null_filters() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// `find_by` on an `Option<T>` column is looked up by `T` (`&str` for the
+/// `Option<String>` locator, `LookupGroupId` for the `Option<LookupGroupId>`
+/// group). It matches `col = $1`, so the NULL rows that sit in the table are
+/// never returned, whatever is asked for.
+#[tokio::test]
+async fn find_by_option_column_takes_the_inner_type() -> anyhow::Result<()> {
+    let pool = helpers::init_pool().await?;
+    let lookups = Lookups::new(pool);
+
+    let locator = unique("loc");
+    let group = LookupGroupId::new();
+    let created = lookups
+        .create(
+            NewLookup::builder()
+                .maybe_locator(Some(locator.clone()))
+                .maybe_group_id(Some(group))
+                .build(),
+        )
+        .await?;
+    // NULL-locator rows (in other groups) must never be found.
+    for _ in 0..3 {
+        lookups
+            .create(
+                NewLookup::builder()
+                    .maybe_group_id(Some(LookupGroupId::new()))
+                    .build(),
+            )
+            .await?;
+    }
+
+    assert_eq!(lookups.find_by_locator(&locator).await?.id, created.id);
+    assert_eq!(
+        lookups
+            .maybe_find_by_locator(locator.as_str())
+            .await?
+            .map(|l| l.id),
+        Some(created.id)
+    );
+    assert_eq!(lookups.find_by_group_id(group).await?.id, created.id);
+
+    // An absent value is absent even though NULL rows exist.
+    assert!(
+        lookups
+            .maybe_find_by_locator(unique("absent"))
+            .await?
+            .is_none()
+    );
+    assert!(lookups.maybe_find_by_locator("").await?.is_none());
+    assert!(lookups.find_by_locator(unique("absent")).await.is_err());
+    assert!(
+        lookups
+            .maybe_find_by_group_id(LookupGroupId::new())
+            .await?
+            .is_none()
+    );
+
+    Ok(())
+}
+
 /// A group nobody belongs to is empty, and is not confused with NULL.
 #[tokio::test]
 async fn list_for_option_column_unknown_group_is_empty() -> anyhow::Result<()> {

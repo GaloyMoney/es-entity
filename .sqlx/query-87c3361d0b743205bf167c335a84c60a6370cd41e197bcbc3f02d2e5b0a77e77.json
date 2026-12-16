@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "WITH entities AS (SELECT id FROM transfers WHERE score IS NOT DISTINCT FROM $1) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, NULL::jsonb as \"forgettable_payload?\" FROM entities i JOIN transfer_events e ON i.id = e.id ORDER BY i.id, e.sequence",
+  "query": "WITH entities AS (SELECT id FROM subscribers WHERE email = $1 AND deleted = FALSE) SELECT i.id AS \"entity_id!: Repo__Id\", e.sequence, e.event, CASE WHEN $2 THEN e.context ELSE NULL::jsonb END as \"context: es_entity::ContextData\", e.recorded_at, p.payload as \"forgettable_payload?\" FROM entities i JOIN subscriber_events e ON i.id = e.id LEFT JOIN subscribers_forgettable_payloads p ON e.id = p.entity_id AND e.sequence = p.sequence ORDER BY i.id, e.sequence",
   "describe": {
     "columns": [
       {
@@ -9,7 +9,7 @@
         "type_info": "Uuid",
         "origin": {
           "Table": {
-            "table": "transfers",
+            "table": "subscribers",
             "name": "id"
           }
         }
@@ -20,7 +20,7 @@
         "type_info": "Int4",
         "origin": {
           "Table": {
-            "table": "transfer_events",
+            "table": "subscriber_events",
             "name": "sequence"
           }
         }
@@ -31,7 +31,7 @@
         "type_info": "Jsonb",
         "origin": {
           "Table": {
-            "table": "transfer_events",
+            "table": "subscriber_events",
             "name": "event"
           }
         }
@@ -48,7 +48,7 @@
         "type_info": "Timestamptz",
         "origin": {
           "Table": {
-            "table": "transfer_events",
+            "table": "subscriber_events",
             "name": "recorded_at"
           }
         }
@@ -57,12 +57,17 @@
         "ordinal": 5,
         "name": "forgettable_payload?",
         "type_info": "Jsonb",
-        "origin": "Expression"
+        "origin": {
+          "Table": {
+            "table": "subscribers_forgettable_payloads",
+            "name": "payload"
+          }
+        }
       }
     ],
     "parameters": {
       "Left": [
-        "Int4",
+        "Text",
         "Bool"
       ]
     },
@@ -72,8 +77,8 @@
       false,
       null,
       false,
-      null
+      false
     ]
   },
-  "hash": "68a82f5da1c4938b370b5fdc8843f175884497b59819200376de1b435c74046b"
+  "hash": "87c3361d0b743205bf167c335a84c60a6370cd41e197bcbc3f02d2e5b0a77e77"
 }
