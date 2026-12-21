@@ -2,14 +2,14 @@ apiVersion: vendir.k14s.io/v1alpha1
 directories:
 - contents:
   - git:
-      commitTitle: 'feat(actions): opt-in Cachix cache for rust check-code (#36)...'
-      sha: 1e66153029fe272fd6b0e3a9d0a58178e1ae4b78
+      commitTitle: 'Merge pull request #37 from GaloyMoney/fix/fuzz-runner-zenduty...'
+      sha: 608a6313c21c8e0cc00791a05bd6898a414bae29
     path: .
   path: ../.github/workflows/vendor
 - contents:
   - git:
-      commitTitle: 'feat(actions): opt-in Cachix cache for rust check-code (#36)...'
-      sha: 1e66153029fe272fd6b0e3a9d0a58178e1ae4b78
+      commitTitle: 'Merge pull request #37 from GaloyMoney/fix/fuzz-runner-zenduty...'
+      sha: 608a6313c21c8e0cc00791a05bd6898a414bae29
     path: .
   path: vendor
 kind: LockConfig
