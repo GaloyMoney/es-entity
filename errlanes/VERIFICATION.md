@@ -1,7 +1,7 @@
 # Creusot contracts for errlanes
 
 errlanes carries contracts for the [Creusot](https://github.com/creusot-rs/creusot)
-verifier (v0.15.0). They let a crate that uses errlanes prove, for every input,
+verifier (v0.16.0). They let a crate that uses errlanes prove, for every input,
 which lane a failure ends in and which rejection it carries, across `?`,
 `.lift()`, `narrow_rejected()` and the other conversions.
 
@@ -137,7 +137,7 @@ propagates it through `derive(Lift)`, `compose`, `#[rejection(from)]`, `Fail`,
 
    ```toml
    [target.'cfg(creusot)'.dependencies]
-   creusot-std = "0.15.0"
+   creusot-std = "0.16.0"
 
    [lints.rust]
    unexpected_cfgs = { level = "warn", check-cfg = ['cfg(creusot)'] }
