@@ -8,7 +8,7 @@ directories:
   - path: . # Copy this folder out to ..
     git:
       url: https://github.com/GaloyMoney/galoy-concourse-shared.git
-      ref: 1e66153029fe272fd6b0e3a9d0a58178e1ae4b78
+      ref: 608a6313c21c8e0cc00791a05bd6898a414bae29
     includePaths:
     - shared/actions/*
     excludePaths:
@@ -22,7 +22,7 @@ directories:
   - path: .
     git:
       url: https://github.com/GaloyMoney/galoy-concourse-shared.git
-      ref: 1e66153029fe272fd6b0e3a9d0a58178e1ae4b78
+      ref: 608a6313c21c8e0cc00791a05bd6898a414bae29
     includePaths:
     - shared/ci/**/*
     excludePaths:
