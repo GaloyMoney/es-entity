@@ -1,0 +1,6 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": { "vc_level_never": { "prover": "alt-ergo", "time": 0.046 } }
+  }
+}

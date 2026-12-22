@@ -10,8 +10,8 @@
       "vc_from_Fault_Profile": { "prover": "alt-ergo", "time": 0.017 },
       "vc_from_Transient": { "prover": "alt-ergo", "time": 0.007 },
       "vc_into_Denied": { "prover": "alt-ergo", "time": 0.007 },
-      "vc_into_Infallible": { "prover": "alt-ergo", "time": 0.006 },
-      "vc_into_Infallible'0": { "prover": "alt-ergo", "time": 0.007 }
+      "vc_into_never": { "prover": "alt-ergo", "time": 0.046 },
+      "vc_into_never'0": { "prover": "alt-ergo", "time": 0.043 }
     }
   }
 }

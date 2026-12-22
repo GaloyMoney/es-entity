@@ -74,7 +74,10 @@ knows the contract of `From::from` on a generic type and not that of
 
 `creusot_models.rs` gives `Level`, `Lane`, `TransientKind`, `FatalKind` and
 `CodeInfo` a logical model, which their `PartialEq` / `Ord` are proved against,
-and holds their `Hash` for the Creusot build.
+holds their `Hash` for the Creusot build, and provides proved `Debug` impls for
+the >=5-variant unit enums (`Level`, `TransientKind`, `FatalKind`) where
+`nightly-2026-10-26`'s `#[derive(Debug)]` lowers to a packed string-table
+helper without a Creusot specification.
 
 The `lanes!` macro lives in `lanes_macro.rs`, outside `profile`: an attribute
 macro on a module makes a `#[macro_export]` macro inside it unreachable through

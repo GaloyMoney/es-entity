@@ -2,17 +2,17 @@
   "profile": [],
   "proofs": {
     "Coma": {
-      "vc_elim_Denied": { "prover": "alt-ergo", "time": 0.005 },
-      "vc_elim_Fatal": { "prover": "alt-ergo", "time": 0.005 },
-      "vc_elim_Rejected": { "prover": "alt-ergo", "time": 0.007 },
-      "vc_elim_Transient": { "prover": "alt-ergo", "time": 0.005 },
-      "vc_from_Denied": { "prover": "alt-ergo", "time": 0.005 },
+      "vc_elim_Denied": { "prover": "alt-ergo", "time": 0.038 },
+      "vc_elim_Fatal": { "prover": "alt-ergo", "time": 0.039 },
+      "vc_elim_Rejected": { "prover": "alt-ergo", "time": 0.041 },
+      "vc_elim_Transient": { "prover": "alt-ergo", "time": 0.032 },
+      "vc_from_Denied": { "prover": "alt-ergo", "time": 0.041 },
       "vc_from_Fail_R_Profile": { "prover": "alt-ergo", "time": 0.017 },
-      "vc_from_Infallible": { "prover": "alt-ergo", "time": 0.006 },
-      "vc_from_Transient": { "prover": "alt-ergo", "time": 0.006 },
-      "vc_into_Infallible": { "prover": "alt-ergo", "time": 0.004 },
-      "vc_into_Infallible'0": { "prover": "alt-ergo", "time": 0.006 },
-      "vc_into_Infallible'1": { "prover": "alt-ergo", "time": 0.005 }
+      "vc_from_Transient": { "prover": "alt-ergo", "time": 0.058 },
+      "vc_from_never": { "prover": "alt-ergo", "time": 0.045 },
+      "vc_into_never": { "prover": "alt-ergo", "time": 0.032 },
+      "vc_into_never'0": { "prover": "alt-ergo", "time": 0.033 },
+      "vc_into_never'1": { "prover": "alt-ergo", "time": 0.044 }
     }
   }
 }

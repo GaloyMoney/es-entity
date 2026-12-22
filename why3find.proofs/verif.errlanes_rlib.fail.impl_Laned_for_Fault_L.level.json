@@ -4,7 +4,7 @@
     "Coma": {
       "vc_lanes_L": { "prover": "alt-ergo", "time": 0.009 },
       "vc_level_Fault_L": { "prover": "alt-ergo", "time": 0.008 },
-      "vc_level_Infallible": { "prover": "alt-ergo", "time": 0.008 }
+      "vc_level_never": { "prover": "alt-ergo", "time": 0.051 }
     }
   }
 }

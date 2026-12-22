@@ -91,6 +91,52 @@ macro_rules! hash_by_name {
 
 hash_by_name!(Lane, TransientKind, FatalKind);
 
+/// `Debug` for the >=5-variant unit enums under Creusot. Rust
+/// `nightly-2026-10-26` lowers `#[derive(Debug)]` on fieldless enums with five
+/// or more variants to a packed string-table helper that Creusot 0.16.0 has no
+/// specification for; writing `f.write_str` explicitly keeps these proved with
+/// no `#[trusted]`. Normal builds use `#[derive(Debug)]`.
+impl core::fmt::Debug for Level {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            Level::Trace => "Trace",
+            Level::Debug => "Debug",
+            Level::Info => "Info",
+            Level::Warn => "Warn",
+            Level::Error => "Error",
+        })
+    }
+}
+
+impl core::fmt::Debug for TransientKind {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            TransientKind::OptimisticConflict => "OptimisticConflict",
+            TransientKind::SerializationFailure => "SerializationFailure",
+            TransientKind::Deadlock => "Deadlock",
+            TransientKind::PoolTimeout => "PoolTimeout",
+            TransientKind::ConnectionLost => "ConnectionLost",
+            TransientKind::UpstreamUnavailable => "UpstreamUnavailable",
+            TransientKind::Congestion => "Congestion",
+            TransientKind::Other => "Other",
+        })
+    }
+}
+
+impl core::fmt::Debug for FatalKind {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        f.write_str(match self {
+            FatalKind::Invariant => "Invariant",
+            FatalKind::Config => "Config",
+            FatalKind::CorruptState => "CorruptState",
+            FatalKind::Dependency => "Dependency",
+            FatalKind::Panic => "Panic",
+            FatalKind::Exhausted => "Exhausted",
+            FatalKind::Denied => "Denied",
+        })
+    }
+}
+
 /// As above, for `CodeInfo`: both fields, as the standard derive hashes them.
 impl core::hash::Hash for CodeInfo {
     #[creusot_std::macros::trusted]

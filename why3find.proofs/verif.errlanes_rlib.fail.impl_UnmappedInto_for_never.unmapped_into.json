@@ -1,0 +1,8 @@
+{
+  "profile": [],
+  "proofs": {
+    "Coma": {
+      "vc_unmapped_into_never": { "prover": "alt-ergo", "time": 0.037 }
+    }
+  }
+}
