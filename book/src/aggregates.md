@@ -83,6 +83,7 @@ subs.update(&mut subscription).await?;
 
 This essentially removes all edge cases and guarantees atomicity on the type level - which is good.
 But it introduces some complexity on handling the nesting itself.
+The root also carries a version that every write checks, so concurrent writers of one aggregate conflict instead of silently skewing each other - see [The Aggregate Version](./nesting.md#the-aggregate-version).
 
 ### 4. Domain Restructuring
 

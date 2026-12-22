@@ -11,6 +11,7 @@ First, we need to create the tables for both the parent (`Subscription`) and nes
 -- The parent entity table
 CREATE TABLE subscriptions (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
 
@@ -43,6 +44,8 @@ CREATE TABLE billing_period_events (
 ```
 
 Note how the nested `index` table (`billing_periods`) includes a foreign key to the parent.
+
+The root's `index` table (`subscriptions`) also carries a `version INT NOT NULL` column. It is the aggregate's version, see [The Aggregate Version](#the-aggregate-version) below. Only the root has it: nested repos need no such column.
 
 ## Defining the Nested Entity
 
@@ -952,6 +955,30 @@ This approach provides several key benefits:
 3. **Automatic Loading**: When you load the parent, all nested entities are loaded automatically
 4. **Encapsulation**: All access to nested entities goes through the aggregate root
 5. **Consistency**: The parent entity can enforce invariants across all its children
+
+## The Aggregate Version
+
+The repo that declares `#[es_repo(nested)]` fields and has no `parent` column is the aggregate *root*. Every write to the aggregate (create, update, `update_all`, delete, forget) ends in exactly one statement on the root's `index` row. That one statement:
+
+- checks that the row still has the `version` the entity was loaded with,
+- bumps `version` by one,
+- rewrites the root's `index` columns (so columns derived from children are current), and
+- inserts the root's new events.
+
+This makes the whole aggregate one consistency boundary. If another writer changed *any* part of the aggregate since you loaded it, even a different child, your write is rejected with a `Transient(OptimisticConflict)` fault and nothing of it is stored. Reload the aggregate and retry.
+
+A few consequences:
+
+- A change that only touches a child (or a grandchild) still writes the root row, so `index` columns that are computed from the children stay in step.
+- An `update` with nothing to write issues no statement and leaves the version alone.
+- Mid-level repos (nested, but with a `parent` column) carry no version of their own; they rewrite their columns when anything beneath them changed.
+- Entities must come from the root's repo (`find_by_id`, `list_by_*`, `es_query!`, ...) for the version to be known.
+
+Adding the column to an existing table:
+
+```sql
+ALTER TABLE subscriptions ADD COLUMN version INT NOT NULL DEFAULT 1;
+```
 
 ## Performance Considerations
 
