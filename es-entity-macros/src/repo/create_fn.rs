@@ -19,6 +19,8 @@ pub struct CreateFn<'a> {
     columns: &'a Columns,
     constraint_violation: syn::Ident,
     nested_fn_names: Vec<syn::Ident>,
+    /// The root of a nested aggregate: inserts `version = 1`.
+    is_root: bool,
     post_hydrate_hook: bool,
     post_persist_hook: bool,
     id_source: IdSourceOpt,
@@ -68,6 +70,7 @@ impl<'a> From<&'a RepositoryOptions> for CreateFn<'a> {
                 .all_nested()
                 .map(|f| f.create_nested_fn_name())
                 .collect(),
+            is_root: opts.is_root(),
             columns: &opts.columns,
             post_hydrate_hook: opts.post_hydrate_hook.is_some(),
             post_persist_hook: opts.post_persist_hook.is_some(),
@@ -175,12 +178,25 @@ impl ToTokens for CreateFn<'_> {
             offset_param: None,
         };
 
+        // A root starts its aggregate version at the literal 1.
+        let (version_column, version_value) = if self.is_root {
+            ("version, ", "1, ")
+        } else {
+            ("", "")
+        };
+        let set_version = if self.is_root {
+            quote! { es_entity::AggregateVersion::root_row_written(&mut events); }
+        } else {
+            quote! {}
+        };
         let query = |on_conflict: &str| {
             format!(
-                "WITH new_row AS (INSERT INTO {} ({}, created_at) VALUES ({}, COALESCE(${}, NOW())){} RETURNING id) {}",
+                "WITH new_row AS (INSERT INTO {} ({}, {}created_at) VALUES ({}, {}COALESCE(${}, NOW())){} RETURNING id) {}",
                 table_name,
                 column_names.join(", "),
+                version_column,
                 placeholders,
+                version_value,
                 now_p,
                 on_conflict,
                 events_insert.sql(&source, now_p, now_p + 1),
@@ -623,6 +639,7 @@ impl ToTokens for CreateFn<'_> {
                         .ok_or(sqlx::Error::RowNotFound)
                         .and_then(|row| row.try_get("recorded_at"))?;
                     let n_events = events.mark_new_events_persisted_at(recorded_at);
+                    #set_version
                     let #maybe_mut_entity = Self::hydrate_entity(events)?;
 
                     #(#ensure_nested)*
@@ -701,6 +718,7 @@ impl ToTokens for CreateFn<'_> {
                         .ok_or(sqlx::Error::RowNotFound)
                         .and_then(|row| row.try_get("recorded_at"))?;
                     let n_events = events.mark_new_events_persisted_at(recorded_at);
+                    #set_version
                     let #maybe_mut_entity = Self::hydrate_entity(events)?;
 
                     #(#create_nested)*
@@ -746,6 +764,7 @@ mod tests {
             constraint_violation: constraint_violation.clone(),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_hydrate_hook: false,
             post_persist_hook: false,
             id_source: IdSourceOpt::Caller,
@@ -870,6 +889,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_hydrate_hook: false,
             post_persist_hook: false,
             id_source: IdSourceOpt::default(),
@@ -938,6 +958,7 @@ mod tests {
             constraint_violation: constraint_violation.clone(),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_hydrate_hook: false,
             post_persist_hook: false,
             id_source: IdSourceOpt::Caller,

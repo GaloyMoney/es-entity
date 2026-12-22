@@ -69,6 +69,7 @@ CREATE TABLE custom_name_for_user_events (
 -- Tables for nested entities test
 CREATE TABLE orders (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   deleted BOOL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL
 );
@@ -103,6 +104,7 @@ CREATE TABLE order_item_events (
 -- Tables for subscription/billing period example
 CREATE TABLE subscriptions (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
 
@@ -195,6 +197,7 @@ CREATE TABLE customers_forgettable_payloads (
 -- the child index column.
 CREATE TABLE accounts (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   deleted BOOL NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL
 );

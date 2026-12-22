@@ -57,6 +57,10 @@ pub struct HydrationRow<Id> {
     pub snapshot_recorded_at: Option<DateTime<Utc>>,
     pub snapshot_first_recorded_at: Option<DateTime<Utc>>,
     pub snapshot_forgettable_payload: Option<serde_json::Value>,
+    /// The aggregate version of the root's index row; only set by the tree
+    /// query, on the rows of a root (see `tree_query`). Crate-private so no
+    /// outside code can hydrate an entity with a version of its choosing.
+    pub(crate) version: Option<i32>,
 }
 
 impl<Id> From<GenericEvent<Id>> for HydrationRow<Id> {
@@ -73,6 +77,7 @@ impl<Id> From<GenericEvent<Id>> for HydrationRow<Id> {
             snapshot_recorded_at: None,
             snapshot_first_recorded_at: None,
             snapshot_forgettable_payload: None,
+            version: None,
         }
     }
 }
@@ -91,6 +96,7 @@ impl<Id> From<SnapshotGenericEvent<Id>> for HydrationRow<Id> {
             snapshot_recorded_at: e.snapshot_recorded_at,
             snapshot_first_recorded_at: e.snapshot_first_recorded_at,
             snapshot_forgettable_payload: e.snapshot_forgettable_payload,
+            version: None,
         }
     }
 }
@@ -157,6 +163,10 @@ pub struct EntityEvents<T: EsEvent, S: EsSnapshot = NoSnapshot> {
     persisted_events: Vec<PersistedEvent<T>>,
     /// New events that are yet to be persisted to track state changes
     new_events: Vec<EventWithContext<T>>,
+    /// The aggregate version of the root's index row this container was
+    /// loaded at (or created with). Framework-managed; `None` for anything
+    /// that is not an aggregate root.
+    aggregate_version: Option<i32>,
 }
 
 impl<T: Clone + EsEvent, S: EsSnapshot + Clone> Clone for EntityEvents<T, S> {
@@ -167,7 +177,37 @@ impl<T: Clone + EsEvent, S: EsSnapshot + Clone> Clone for EntityEvents<T, S> {
             snapshot: self.snapshot.clone(),
             persisted_events: self.persisted_events.clone(),
             new_events: self.new_events.clone(),
+            aggregate_version: self.aggregate_version,
         }
+    }
+}
+
+/// The whole public surface of an aggregate root's version, for generated
+/// code only. Both functions have no `self` receiver, so they can only be
+/// called by full path (`es_entity::AggregateVersion::loaded(..)`), never as
+/// methods even where `use es_entity::*` brings the trait into scope; and
+/// neither takes a number, so no call can put an arbitrary version in.
+#[doc(hidden)]
+pub trait AggregateVersion {
+    /// The version the aggregate was loaded at, to bind into the root
+    /// statement. `Fatal::invariant` when the entity has none, i.e. it was
+    /// not loaded through its repo.
+    fn loaded(events: &Self) -> Result<i32, crate::errlanes::Fatal>;
+
+    /// Records that this entity's root statement succeeded: `None` becomes
+    /// `Some(1)` (after a root create), `Some(v)` becomes `Some(v + 1)`.
+    fn root_row_written(events: &mut Self);
+}
+
+impl<T: EsEvent, S: EsSnapshot> AggregateVersion for EntityEvents<T, S> {
+    fn loaded(events: &Self) -> Result<i32, crate::errlanes::Fatal> {
+        events.aggregate_version.ok_or_else(|| {
+            crate::errlanes::Fatal::invariant("aggregate root was not loaded through its repo")
+        })
+    }
+
+    fn root_row_written(events: &mut Self) {
+        events.aggregate_version = Some(events.aggregate_version.map_or(1, |v| v + 1));
     }
 }
 
@@ -220,6 +260,7 @@ where
             snapshot: None,
             persisted_events: Vec::new(),
             new_events,
+            aggregate_version: None,
         }
     }
 
@@ -359,6 +400,9 @@ where
         &mut self,
         row: HydrationRow<<T as EsEvent>::EntityId>,
     ) -> Result<(), EntityHydrationError> {
+        if row.version.is_some() {
+            self.aggregate_version = row.version;
+        }
         if let Some(mut snapshot_json) = row.snapshot
             && S::IS_SNAPSHOT
         {
@@ -433,6 +477,7 @@ where
                     snapshot: None,
                     persisted_events: Vec::new(),
                     new_events: Vec::new(),
+                    aggregate_version: None,
                 });
             }
             if current_id.as_ref() != Some(&row.entity_id) {
@@ -488,6 +533,7 @@ where
                     snapshot: None,
                     persisted_events: Vec::new(),
                     new_events: Vec::new(),
+                    aggregate_version: None,
                 });
             }
             let cur = current.as_mut().expect("Could not get current");
@@ -558,6 +604,7 @@ where
             forget_fn(&mut persisted.event);
         }
         let entity_id = self.entity_id.clone();
+        let aggregate_version = self.aggregate_version;
         std::mem::replace(
             self,
             Self {
@@ -566,6 +613,7 @@ where
                 snapshot: None,
                 persisted_events: Vec::new(),
                 new_events: Vec::new(),
+                aggregate_version,
             },
         )
     }
@@ -643,6 +691,7 @@ impl<T: EsEvent> EntityEvents<T, NoSnapshot> {
             snapshot: None,
             persisted_events: self.persisted_events,
             new_events: self.new_events,
+            aggregate_version: self.aggregate_version,
         }
     }
 }
@@ -811,6 +860,77 @@ mod tests {
             EntityEvents::load_n(generic_events, 2).expect("Could not load");
         assert!(!more);
         assert_eq!(entity.len(), 2);
+    }
+
+    fn versioned_row(id: &str, sequence: i32, version: Option<i32>) -> HydrationRow<Uuid> {
+        let mut row: HydrationRow<Uuid> =
+            valid_event(Uuid::parse_str(id).unwrap(), sequence, "v").into();
+        row.version = version;
+        row
+    }
+
+    #[test]
+    fn load_first_copies_the_rows_version() {
+        let id = "00000000-0000-0000-0000-000000000010";
+        let rows = vec![
+            versioned_row(id, 1, Some(7)),
+            // Only the root's rows carry a version; later rows without one
+            // must not clear it.
+            versioned_row(id, 2, None),
+        ];
+        let entity: DummyEntity = EntityEvents::load_first(rows).unwrap().unwrap();
+        assert_eq!(entity.events.aggregate_version, Some(7));
+    }
+
+    #[test]
+    fn load_first_without_version_leaves_it_unset() {
+        let rows = vec![versioned_row(
+            "00000000-0000-0000-0000-000000000011",
+            1,
+            None,
+        )];
+        let entity: DummyEntity = EntityEvents::load_first(rows).unwrap().unwrap();
+        assert_eq!(entity.events.aggregate_version, None);
+    }
+
+    #[test]
+    fn load_n_copies_the_version_of_each_entity() {
+        let rows = vec![
+            versioned_row("00000000-0000-0000-0000-000000000012", 1, Some(3)),
+            versioned_row("00000000-0000-0000-0000-000000000013", 1, Some(9)),
+        ];
+        let (entities, _): (Vec<DummyEntity>, _) = EntityEvents::load_n(rows, 2).unwrap();
+        let versions: Vec<_> = entities
+            .iter()
+            .map(|e| e.events.aggregate_version)
+            .collect();
+        assert_eq!(versions, vec![Some(3), Some(9)]);
+    }
+
+    #[test]
+    fn forget_and_take_keeps_the_version_on_both_containers() {
+        let rows = vec![versioned_row(
+            "00000000-0000-0000-0000-000000000014",
+            1,
+            Some(4),
+        )];
+        let mut entity: DummyEntity = EntityEvents::load_first(rows).unwrap().unwrap();
+        let taken = entity.events.forget_and_take(|_| {});
+        assert_eq!(taken.aggregate_version, Some(4));
+        assert_eq!(entity.events.aggregate_version, Some(4));
+    }
+
+    #[test]
+    fn aggregate_version_trait_loads_and_advances() {
+        let mut events = EntityEvents::<DummyEntityEvent>::init(Uuid::nil(), []);
+        // Not loaded through a repo: an invariant fault, never a default.
+        assert!(<EntityEvents<DummyEntityEvent> as AggregateVersion>::loaded(&events).is_err());
+        // A create takes `None` to 1, every later root write adds 1.
+        AggregateVersion::root_row_written(&mut events);
+        assert_eq!(events.aggregate_version, Some(1));
+        assert_eq!(AggregateVersion::loaded(&events).unwrap(), 1);
+        AggregateVersion::root_row_written(&mut events);
+        assert_eq!(events.aggregate_version, Some(2));
     }
 
     #[test]

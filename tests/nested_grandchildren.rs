@@ -438,3 +438,60 @@ async fn grandchild_batching_composes_across_the_whole_tree() -> anyhow::Result<
 
     Ok(())
 }
+
+/// T13: a change only three levels down still reaches the root statement: the
+/// grandchild is written, the root's version is bumped, and a stale copy of
+/// the parent loses the race.
+#[tokio::test]
+async fn grandchild_only_change_bumps_the_root_version() -> anyhow::Result<()> {
+    let pool = init_pool().await?;
+    let parents_repo = GcParents::new(pool.clone());
+
+    let mut parent = parents_repo.create(NewGcParent::builder().build()).await?;
+    let parent_id = parent.id;
+    parent.add_child(NewGcChild::builder().parent_id(parent_id).build());
+    parents_repo.update(&mut parent).await?;
+
+    let mut parent = parents_repo.find_by_id(parent_id).await?;
+    for child in parent.persisted_children_mut() {
+        let child_id = child.id;
+        child.add_grandchild(
+            NewGcGrandchild::builder()
+                .child_id(child_id)
+                .note("first")
+                .build(),
+        );
+    }
+    parents_repo.update(&mut parent).await?;
+
+    let version = |id: GcParentId| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, i32>("SELECT version FROM gc_parents WHERE id = $1")
+                .bind(id)
+                .fetch_one(&pool)
+                .await
+        }
+    };
+    let before = version(parent_id).await?;
+
+    let mut stale = parents_repo.find_by_id(parent_id).await?;
+    let mut fresh = parents_repo.find_by_id(parent_id).await?;
+    for child in fresh.persisted_children_mut() {
+        child.update_grandchild_note("second");
+    }
+    parents_repo.update(&mut fresh).await?;
+    assert_eq!(version(parent_id).await?, before + 1);
+
+    for child in stale.persisted_children_mut() {
+        child.update_grandchild_note("lost");
+    }
+    match parents_repo.update(&mut stale).await {
+        Err(es_entity::Fault::Transient(t)) => {
+            assert_eq!(t.kind, es_entity::TransientKind::OptimisticConflict)
+        }
+        other => panic!("expected an optimistic conflict, got ok={}", other.is_ok()),
+    }
+    assert_eq!(version(parent_id).await?, before + 1);
+    Ok(())
+}

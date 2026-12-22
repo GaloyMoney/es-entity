@@ -714,6 +714,65 @@ mod tests {
         );
     }
 
+    /// Only the root of a nested aggregate (a nested field and no `parent`
+    /// column) carries the version, on every write path; flat repos and
+    /// mid-level repos are untouched.
+    #[test]
+    fn only_a_root_carries_the_aggregate_version() {
+        let root: syn::DeriveInput = parse_quote! {
+            #[es_repo(entity = "Order", delete = "soft", forgettable, columns(name(ty = "String")))]
+            struct Orders {
+                pool: sqlx::PgPool,
+                #[es_repo(nested)]
+                items: OrderItems,
+            }
+        };
+        let out = derive(root).unwrap().to_string();
+        // create / create_all
+        assert!(out.contains("version, created_at"), "create column list");
+        assert!(
+            out.contains("(created_at, version, "),
+            "create_all column list"
+        );
+        assert!(out.contains("AggregateVersion :: root_row_written (& mut events)"));
+        assert!(out.contains("AggregateVersion :: root_row_written (events)"));
+        // update, update_all, delete, delete_all, forget
+        assert!(out.contains("SET version = version + 1"));
+        assert!(out.contains("SET version = orders.version + 1"));
+        assert!(out.contains("AND version = $"));
+        assert!(out.contains("n_updated"));
+
+        for flat in [
+            // flat
+            parse_quote! {
+                #[es_repo(entity = "Order", delete = "soft", forgettable, columns(name(ty = "String")))]
+                struct Orders { pool: sqlx::PgPool }
+            },
+            // mid-level: nested field, but a `parent` column
+            parse_quote! {
+                #[es_repo(
+                    entity = "OrderItem",
+                    delete = "soft",
+                    forgettable,
+                    columns(order_id(ty = "OrderId", update(persist = false), parent), name(ty = "String"))
+                )]
+                struct OrderItems {
+                    pool: sqlx::PgPool,
+                    #[es_repo(nested)]
+                    notes: ItemNotes,
+                }
+            },
+        ] {
+            let out = derive(flat).unwrap().to_string();
+            assert!(!out.contains("AggregateVersion"));
+            // (the migration paths in `out` may spell "version", so look
+            // for the SQL fragments)
+            assert!(!out.contains("n_updated"));
+            assert!(!out.contains("version = "));
+            assert!(!out.contains("version,"));
+        }
+    }
+
     /// Every repository exposes an enum; nested families use composition.
     #[test]
     fn constraint_violation_is_enum_with_nested_composition() {

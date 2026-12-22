@@ -18,6 +18,9 @@ pub struct DeleteFn<'a> {
     columns: &'a Columns,
     delete_option: &'a DeleteOption,
     nested_delete_fn_names: Vec<syn::Ident>,
+    /// The root of a nested aggregate: the delete checks and bumps the
+    /// aggregate `version`.
+    is_root: bool,
     post_persist_hook: bool,
     forgettable_table_name: Option<&'a str>,
     /// `RepositoryOptions::update_can_reject`: `false` narrows the generated
@@ -46,6 +49,7 @@ impl<'a> DeleteFn<'a> {
                 .all_nested()
                 .map(|f| f.delete_nested_fn_name())
                 .collect(),
+            is_root: opts.is_root(),
             post_persist_hook: opts.post_persist_hook.is_some(),
             forgettable_table_name: opts.forgettable_table_name(),
             can_reject: opts.update_can_reject(),
@@ -85,18 +89,41 @@ impl ToTokens for DeleteFn<'_> {
         // is ordered first. `delete` may have no staged events at all, in
         // which case the UNNEST is empty and only the CTE does work.
         let events_insert = EventsInsert::new(self.events_table_name, self.event_ctx);
-        let now_p = args.len() + 1;
+        let is_root = self.is_root;
+        let version_p = args.len() + 1;
+        let now_p = if is_root {
+            version_p + 1
+        } else {
+            args.len() + 1
+        };
         let source = EventSource::PerEntityCte {
             cte: "updated",
             offset_param: Some(now_p + 1),
         };
-        let query = format!(
-            "WITH updated AS (UPDATE {} SET {}{}deleted = TRUE WHERE id = $1 RETURNING id) {}",
-            self.table_name,
-            column_updates,
-            if column_updates.is_empty() { "" } else { ", " },
-            events_insert.sql(&source, now_p, now_p + 2),
-        );
+        let query = if is_root {
+            // A root's delete checks and bumps the aggregate version in the
+            // same statement; the closing one-row SELECT reports whether the
+            // row matched (a stale version or a vanished row is a lost race).
+            format!(
+                "WITH updated AS (UPDATE {} SET version = version + 1, {}{}deleted = TRUE WHERE id = $1 AND version = ${} RETURNING id), \
+                 inserted AS ({}) \
+                 SELECT (SELECT COUNT(*) FROM updated) AS \"n_updated!\", \
+                 (SELECT MAX(recorded_at) FROM inserted) AS recorded_at",
+                self.table_name,
+                column_updates,
+                if column_updates.is_empty() { "" } else { ", " },
+                version_p,
+                events_insert.sql(&source, now_p, now_p + 2),
+            )
+        } else {
+            format!(
+                "WITH updated AS (UPDATE {} SET {}{}deleted = TRUE WHERE id = $1 RETURNING id) {}",
+                self.table_name,
+                column_updates,
+                if column_updates.is_empty() { "" } else { ", " },
+                events_insert.sql(&source, now_p, now_p + 2),
+            )
+        };
 
         let gather = events_insert.gather_per_entity(quote! { entity.events() });
         let event_args = events_insert.arg_exprs(&source);
@@ -181,6 +208,80 @@ impl ToTokens for DeleteFn<'_> {
             )
         };
 
+        let exec = if is_root {
+            quote! {
+                let __version = es_entity::AggregateVersion::loaded(entity.events())?;
+
+                let new_events = entity.events().any_new();
+                #gather
+
+                let __row = sqlx::query!(
+                    #query,
+                    #(#args,)*
+                    __version,
+                    #(#event_args),*
+                )
+                    .fetch_one(op.as_executor())
+                    .await
+                    .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
+                    #rejection_tail;
+
+                // No row updated: the version we loaded at is stale, or the
+                // row is gone. Either way another writer got there first.
+                if __row.n_updated == 0 {
+                    return Err(errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                        .with_context(format!("{} version conflict", #table_name))
+                        .into());
+                }
+
+                #staged_payload_insert
+
+                if new_events {
+                    let recorded_at = __row.recorded_at
+                        .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                            .with_context(format!("{} row vanished", #table_name))
+                        )?;
+                    let n_events = Self::extract_events(&mut entity)
+                        .mark_new_events_persisted_at(recorded_at);
+
+                    #post_persist_check
+                }
+            }
+        } else {
+            quote! {
+                let new_events = entity.events().any_new();
+                #gather
+
+                let rows = sqlx::query!(
+                    #query,
+                    #(#args,)*
+                    #(#event_args),*
+                )
+                    .fetch_all(op.as_executor())
+                    .await
+                    .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
+                    #rejection_tail;
+
+                #staged_payload_insert
+
+                if new_events {
+                    // No row means the CTE's UPDATE matched nothing — the
+                    // entity was hard-deleted underneath us. That is a lost
+                    // race, not an internal error.
+                    let recorded_at = rows
+                        .first()
+                        .map(|row| row.recorded_at)
+                        .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                            .with_context(format!("{} row vanished", #table_name))
+                        )?;
+                    let n_events = Self::extract_events(&mut entity)
+                        .mark_new_events_persisted_at(recorded_at);
+
+                    #post_persist_check
+                }
+            }
+        };
+
         let standalone = (!self.in_op_only).then(|| {
             quote! {
                 pub async fn delete(
@@ -216,36 +317,7 @@ impl ToTokens for DeleteFn<'_> {
 
                     #forget_payloads
 
-                    let new_events = entity.events().any_new();
-                    #gather
-
-                    let rows = sqlx::query!(
-                        #query,
-                        #(#args,)*
-                        #(#event_args),*
-                    )
-                        .fetch_all(op.as_executor())
-                        .await
-                        .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
-                        #rejection_tail;
-
-                    #staged_payload_insert
-
-                    if new_events {
-                        // No row means the CTE's UPDATE matched nothing — the
-                        // entity was hard-deleted underneath us. That is a lost
-                        // race, not an internal error.
-                        let recorded_at = rows
-                            .first()
-                            .map(|row| row.recorded_at)
-                            .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
-                                .with_context(format!("{} row vanished", #table_name))
-                            )?;
-                        let n_events = Self::extract_events(&mut entity)
-                            .mark_new_events_persisted_at(recorded_at);
-
-                        #post_persist_check
-                    }
+                    #exec
 
                     Ok(())
                 }.await;
@@ -282,6 +354,7 @@ mod tests {
             columns: &columns,
             delete_option: &DeleteOption::Soft,
             nested_delete_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -382,6 +455,7 @@ mod tests {
             columns: &columns,
             delete_option: &DeleteOption::Soft,
             nested_delete_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -478,6 +552,7 @@ mod tests {
             columns: &columns,
             delete_option: &DeleteOption::Soft,
             nested_delete_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },

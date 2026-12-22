@@ -3,6 +3,7 @@
 
 CREATE TABLE gc_parents (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   deleted BOOL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL
 );

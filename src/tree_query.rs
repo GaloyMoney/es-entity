@@ -52,7 +52,7 @@ where
     Id: for<'r> sqlx::Decode<'r, db::Db> + sqlx::Type<db::Db>,
 {
     use sqlx::Row;
-    Ok(GenericEvent {
+    let mut hydration_row: HydrationRow<Id> = GenericEvent {
         entity_id: row.try_get("entity_id")?,
         sequence: row.try_get("sequence")?,
         event: row.try_get("event")?,
@@ -60,7 +60,9 @@ where
         recorded_at: row.try_get("recorded_at")?,
         forgettable_payload: row.try_get("forgettable_payload")?,
     }
-    .into())
+    .into();
+    hydration_row.version = row.try_get("version")?;
+    Ok(hydration_row)
 }
 
 /// Decodes a row from a snapshot-enabled node's own branch: `event` and
@@ -83,6 +85,7 @@ where
         snapshot_recorded_at: row.try_get("snapshot_recorded_at")?,
         snapshot_first_recorded_at: row.try_get("snapshot_first_recorded_at")?,
         snapshot_forgettable_payload: row.try_get("snapshot_forgettable_payload")?,
+        version: row.try_get("version")?,
     })
 }
 
@@ -146,6 +149,13 @@ fn branch_sql(
         None => ("NULL::jsonb".to_string(), String::new()),
     };
     let ord_expr = if is_root { "i.__ord" } else { "NULL::BIGINT" };
+    // Only an aggregate root (tree root without a parent column) carries the
+    // version; every other branch pads with NULL so the UNION ALL lines up.
+    let version_expr = if is_root && node.parent_column.is_none() {
+        "i.__version"
+    } else {
+        "NULL::INT"
+    };
     let events_table = node.events_table_name;
 
     if let Some(snap_tbl) = node.snapshot_table_name {
@@ -164,7 +174,8 @@ fn branch_sql(
              CASE WHEN e.sequence IS NULL OR e.sequence = s.sequence + 1 THEN s.snapshot END AS snapshot, \
              s.sequence AS snapshot_sequence, s.recorded_at AS snapshot_recorded_at, \
              s.first_recorded_at AS snapshot_first_recorded_at, \
-             {snapshot_payload_expr} AS snapshot_forgettable_payload, {ord_expr} AS __ord \
+             {snapshot_payload_expr} AS snapshot_forgettable_payload, \
+             {version_expr} AS version, {ord_expr} AS __ord \
              FROM {cte_name} i \
              LEFT JOIN {snap_tbl} s ON s.id = i.id AND s.fingerprint = ${fp_idx} \
              LEFT JOIN {events_table} e ON e.id = i.id AND e.sequence > COALESCE(s.sequence, 0)\
@@ -176,13 +187,15 @@ fn branch_sql(
              e.recorded_at, {payload_expr} AS forgettable_payload, \
              NULL::jsonb AS snapshot, NULL::INT AS snapshot_sequence, \
              NULL::TIMESTAMPTZ AS snapshot_recorded_at, NULL::TIMESTAMPTZ AS snapshot_first_recorded_at, \
-             NULL::jsonb AS snapshot_forgettable_payload, {ord_expr} AS __ord \
+             NULL::jsonb AS snapshot_forgettable_payload, \
+             {version_expr} AS version, {ord_expr} AS __ord \
              FROM {cte_name} i JOIN {events_table} e ON i.id = e.id{forgettable_join}"
         )
     } else {
         format!(
             "SELECT {tag} AS tag, i.id AS entity_id, e.sequence, e.event, {context_expr} AS context, \
-             e.recorded_at, {payload_expr} AS forgettable_payload, {ord_expr} AS __ord \
+             e.recorded_at, {payload_expr} AS forgettable_payload, \
+             {version_expr} AS version, {ord_expr} AS __ord \
              FROM {cte_name} i JOIN {events_table} e ON i.id = e.id{forgettable_join}"
         )
     }
@@ -201,12 +214,22 @@ pub fn build_tree_query(
         order_by_cols.join(", ")
     };
 
-    let mut ctes = vec![
-        format!("__user AS ({user_sql})"),
+    // A tree root without a parent column is an aggregate root: also read
+    // its version, by scalar subquery so the caller's ORDER BY columns stay
+    // unambiguous (the finders select only `id`, and `SELECT *` may already
+    // carry the table's own `version`, hence the `__version` name).
+    let entities_cte = if spec.parent_column.is_none() {
+        format!(
+            "entities AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {order_clause}) AS __ord, \
+             (SELECT r.version FROM {} r WHERE r.id = __user.id) AS __version FROM __user)",
+            spec.table_name
+        )
+    } else {
         format!(
             "entities AS (SELECT *, ROW_NUMBER() OVER (ORDER BY {order_clause}) AS __ord FROM __user)"
-        ),
-    ];
+        )
+    };
+    let mut ctes = vec![format!("__user AS ({user_sql})"), entities_cte];
 
     let uniform = tree_has_snapshot(spec);
     let mut fp_cursor = ctx_param_idx + 1;
@@ -357,10 +380,12 @@ mod tests {
         assert_eq!(
             sql,
             "WITH __user AS (SELECT id FROM subscriptions WHERE id = $1), \
-             entities AS (SELECT *, ROW_NUMBER() OVER (ORDER BY id) AS __ord FROM __user) \
+             entities AS (SELECT *, ROW_NUMBER() OVER (ORDER BY id) AS __ord, \
+             (SELECT r.version FROM subscriptions r WHERE r.id = __user.id) AS __version \
+             FROM __user) \
              SELECT 0 AS tag, i.id AS entity_id, e.sequence, e.event, \
              CASE WHEN $2 THEN e.context ELSE NULL::jsonb END AS context, e.recorded_at, \
-             NULL::jsonb AS forgettable_payload, i.__ord AS __ord \
+             NULL::jsonb AS forgettable_payload, i.__version AS version, i.__ord AS __ord \
              FROM entities i JOIN subscription_events e ON i.id = e.id \
              ORDER BY tag, __ord, entity_id, sequence"
         );
@@ -389,9 +414,66 @@ mod tests {
         ));
         assert!(sql.contains(
             "SELECT 1 AS tag, i.id AS entity_id, e.sequence, e.event, NULL::jsonb AS context, \
-             e.recorded_at, NULL::jsonb AS forgettable_payload, NULL::BIGINT AS __ord \
+             e.recorded_at, NULL::jsonb AS forgettable_payload, \
+             NULL::INT AS version, NULL::BIGINT AS __ord \
              FROM n1 i JOIN billing_period_events e ON i.id = e.id"
         ));
+    }
+
+    #[test]
+    fn root_spec_reads_version_in_entities_and_root_branch_only() {
+        let child = leaf("meters", "meter_events", "site_id");
+        let spec = root("sites", "site_events", vec![child]);
+        let sql = build_tree_query("SELECT id FROM sites WHERE id = $1", &[], &spec, false, 2);
+        assert!(sql.contains(
+            "(SELECT r.version FROM sites r WHERE r.id = __user.id) AS __version FROM __user)"
+        ));
+        assert!(sql.contains("i.__version AS version, i.__ord AS __ord FROM entities i"));
+        assert!(sql.contains("NULL::INT AS version, NULL::BIGINT AS __ord FROM n1 i"));
+        assert_eq!(sql.matches("i.__version").count(), 1);
+    }
+
+    #[test]
+    fn spec_with_parent_column_selects_no_version() {
+        // A mid-level repo read directly has a parent column: no version.
+        let grandchild = leaf("line_items", "line_item_events", "billing_period_id");
+        let spec = TreeSpec {
+            children: vec![grandchild],
+            ..leaf(
+                "billing_periods",
+                "billing_period_events",
+                "subscription_id",
+            )
+        };
+        let sql = build_tree_query(
+            "SELECT id FROM billing_periods WHERE id = $1",
+            &[],
+            &spec,
+            false,
+            2,
+        );
+        assert!(!sql.contains("__version"));
+        assert!(sql.contains("NULL::INT AS version, i.__ord AS __ord FROM entities i"));
+        assert!(sql.contains("NULL::INT AS version, NULL::BIGINT AS __ord FROM n1 i"));
+    }
+
+    #[test]
+    fn version_column_present_in_every_snapshot_variant() {
+        let child = snapshotted(
+            leaf("meters", "meter_events", "site_id"),
+            "meter_snapshots",
+            222,
+        );
+        let spec = snapshotted(
+            root("sites", "site_events", vec![child]),
+            "site_snapshots",
+            111,
+        );
+        let sql = build_tree_query("SELECT id FROM sites WHERE id = $1", &[], &spec, false, 2);
+        // root snapshot branch and child snapshot branch
+        assert_eq!(sql.matches(" AS version, ").count(), 2);
+        assert!(sql.contains("i.__version AS version, i.__ord AS __ord"));
+        assert!(sql.contains("NULL::INT AS version, NULL::BIGINT AS __ord"));
     }
 
     #[test]
@@ -514,7 +596,7 @@ mod tests {
         assert!(sql.contains(
             "SELECT 0 AS tag, i.id AS entity_id, e.sequence, e.event, \
              CASE WHEN $2 THEN e.context ELSE NULL::jsonb END AS context, e.recorded_at, \
-             NULL::jsonb AS forgettable_payload, i.__ord AS __ord \
+             NULL::jsonb AS forgettable_payload, i.__version AS version, i.__ord AS __ord \
              FROM entities i JOIN site_events e ON i.id = e.id"
         ));
     }
@@ -538,7 +620,8 @@ mod tests {
              e.recorded_at, NULL::jsonb AS forgettable_payload, \
              NULL::jsonb AS snapshot, NULL::INT AS snapshot_sequence, \
              NULL::TIMESTAMPTZ AS snapshot_recorded_at, NULL::TIMESTAMPTZ AS snapshot_first_recorded_at, \
-             NULL::jsonb AS snapshot_forgettable_payload, NULL::BIGINT AS __ord \
+             NULL::jsonb AS snapshot_forgettable_payload, \
+             NULL::INT AS version, NULL::BIGINT AS __ord \
              FROM n1 i JOIN meter_events e ON i.id = e.id"
         ));
     }
@@ -560,7 +643,8 @@ mod tests {
              NULL::jsonb AS forgettable_payload, \
              NULL::jsonb AS snapshot, NULL::INT AS snapshot_sequence, \
              NULL::TIMESTAMPTZ AS snapshot_recorded_at, NULL::TIMESTAMPTZ AS snapshot_first_recorded_at, \
-             NULL::jsonb AS snapshot_forgettable_payload, i.__ord AS __ord \
+             NULL::jsonb AS snapshot_forgettable_payload, \
+             i.__version AS version, i.__ord AS __ord \
              FROM entities i JOIN site_events e ON i.id = e.id"
         ));
         // child branch: snapshot-aware, fingerprint bound at $3 (root has none, child is first)

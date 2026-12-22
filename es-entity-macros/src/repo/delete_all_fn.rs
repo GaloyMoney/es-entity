@@ -22,6 +22,9 @@ pub struct DeleteAllFn<'a> {
     columns: &'a Columns,
     delete_option: &'a DeleteOption,
     nested_delete_all_fn_names: Vec<syn::Ident>,
+    /// The root of a nested aggregate: the delete checks and bumps each
+    /// entity's aggregate `version`.
+    is_root: bool,
     post_persist_hook: bool,
     forgettable_table_name: Option<&'a str>,
     /// `RepositoryOptions::update_can_reject`: `false` narrows the statement's
@@ -50,6 +53,7 @@ impl<'a> DeleteAllFn<'a> {
                 .all_nested()
                 .map(|f| f.delete_all_nested_fn_name())
                 .collect(),
+            is_root: opts.is_root(),
             post_persist_hook: opts.post_persist_hook.is_some(),
             forgettable_table_name: opts.forgettable_table_name(),
             can_reject: opts.update_can_reject(),
@@ -128,15 +132,34 @@ impl ToTokens for DeleteAllFn<'_> {
             .join(", ");
         let column_list = column_names.join(", ");
 
-        let now_p = n_columns + 1;
+        let is_root = self.is_root;
+        let now_p = n_columns + 1 + usize::from(is_root);
         let source = EventSource::BatchCte { cte: "updated" };
-        let query = format!(
-            "WITH updated AS (UPDATE {table_name} SET {set_parts}deleted = TRUE \
-                 FROM UNNEST({placeholders}) \
-                 AS unnested({column_list}) \
-                 WHERE {table_name}.id = unnested.id RETURNING {table_name}.id) {}",
-            events_insert.sql(&source, now_p, now_p + 1),
-        );
+        let query = if is_root {
+            // One more array: each entity's loaded version, checked and
+            // bumped in the same statement. The closing one-row SELECT
+            // reports how many rows matched.
+            let version_p = n_columns + 1;
+            format!(
+                "WITH updated AS (UPDATE {table_name} SET version = {table_name}.version + 1, {set_parts}deleted = TRUE \
+                     FROM UNNEST({placeholders}, ${version_p}::INT[]) \
+                     AS unnested({column_list}, version) \
+                     WHERE {table_name}.id = unnested.id AND {table_name}.version = unnested.version \
+                     RETURNING {table_name}.id), \
+                 inserted AS ({}) \
+                 SELECT (SELECT COUNT(*) FROM updated) AS n_updated, \
+                 (SELECT MAX(recorded_at) FROM inserted) AS recorded_at",
+                events_insert.sql(&source, now_p, now_p + 1),
+            )
+        } else {
+            format!(
+                "WITH updated AS (UPDATE {table_name} SET {set_parts}deleted = TRUE \
+                     FROM UNNEST({placeholders}) \
+                     AS unnested({column_list}) \
+                     WHERE {table_name}.id = unnested.id RETURNING {table_name}.id) {}",
+                events_insert.sql(&source, now_p, now_p + 1),
+            )
+        };
         let event_binds = events_insert
             .arg_exprs(&source)
             .into_iter()
@@ -188,6 +211,102 @@ impl ToTokens for DeleteAllFn<'_> {
             quote! {}
         };
 
+        let (version_decl, version_push, version_bind) = if is_root {
+            (
+                quote! { let mut __versions: Vec<i32> = Vec::new(); },
+                quote! {
+                    __versions.push(es_entity::AggregateVersion::loaded(entity.events())?);
+                },
+                quote! { .bind(&__versions) },
+            )
+        } else {
+            (quote! {}, quote! {}, quote! {})
+        };
+
+        let exec_tail = if is_root {
+            quote! {
+                let __row = sqlx::query(#query)
+                    #(#bind_tokens)*
+                    #version_bind
+                    #(#event_binds)*
+                    .fetch_one(op.as_executor())
+                    .await
+                    .map_err(|e| Self::classify_update_write(e, format!("{} batch conflict", #table_name)))
+                    #narrow_call?;
+
+                // Every entity's row must have matched its loaded version; a
+                // short count is a lost race with another writer.
+                let n_updated: i64 = __row.try_get("n_updated")?;
+                if n_updated as usize != entities.len() {
+                    return Err(errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                        .with_context(format!(
+                            "{} version conflict: batch updated {} of {} rows",
+                            #table_name,
+                            n_updated,
+                            entities.len()
+                        ))
+                        .into());
+                }
+
+                #forgettable_insert
+
+                if expected_events > 0 {
+                    let recorded_at: Option<es_entity::prelude::chrono::DateTime<es_entity::prelude::chrono::Utc>> = __row.try_get("recorded_at")?;
+                    let recorded_at = recorded_at.ok_or(sqlx::Error::RowNotFound)?;
+                    for entity in entities.iter_mut() {
+                        let events = Self::extract_events(entity);
+                        if events.any_new() {
+                            events.mark_new_events_persisted_at(recorded_at);
+                        }
+                    }
+
+                    #post_persist_check
+                }
+            }
+        } else {
+            quote! {
+                let rows = sqlx::query(#query)
+                    #(#bind_tokens)*
+                    #(#event_binds)*
+                    .fetch_all(op.as_executor())
+                    .await
+                    .map_err(|e| Self::classify_update_write(e, format!("{} batch conflict", #table_name)))
+                    #narrow_call?;
+
+                #forgettable_insert
+
+                // Only entities with staged events produce rows. Every event
+                // row joins an index row this same statement updated, so a
+                // short count means a row went missing — a lost race with a
+                // concurrent delete, not an internal error.
+                if expected_events > 0 {
+                    if rows.len() != expected_events {
+                        return Err(errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                            .with_context(format!(
+                                "{} batch wrote {} of {} events",
+                                #table_name,
+                                rows.len(),
+                                expected_events
+                            ))
+                            .into());
+                    }
+
+                    let recorded_at = rows
+                        .first()
+                        .ok_or(sqlx::Error::RowNotFound)
+                        .and_then(|row| row.try_get("recorded_at"))?;
+                    for entity in entities.iter_mut() {
+                        let events = Self::extract_events(entity);
+                        if events.any_new() {
+                            events.mark_new_events_persisted_at(recorded_at);
+                        }
+                    }
+
+                    #post_persist_check
+                }
+            }
+        };
+
         let standalone = (!self.in_op_only).then(|| {
             quote! {
                 pub async fn delete_all(
@@ -232,54 +351,18 @@ impl ToTokens for DeleteAllFn<'_> {
                     #batch_declarations
                     let mut n_persisted: std::collections::HashMap<#id_type, usize> = std::collections::HashMap::new();
                     #forgettable_vars
+                    #version_decl
 
                     for entity in entities.iter() {
                         #per_entity_pushes
+                        #version_push
                         #gather
                         #forgettable_extract
                         n_persisted.insert(entity.id.clone(), n_new);
                     }
 
                     let expected_events = all_ids.len();
-                    let rows = sqlx::query(#query)
-                        #(#bind_tokens)*
-                        #(#event_binds)*
-                        .fetch_all(op.as_executor())
-                        .await
-                        .map_err(|e| Self::classify_update_write(e, format!("{} batch conflict", #table_name)))
-                        #narrow_call?;
-
-                    #forgettable_insert
-
-                    // Only entities with staged events produce rows. Every event
-                    // row joins an index row this same statement updated, so a
-                    // short count means a row went missing — a lost race with a
-                    // concurrent delete, not an internal error.
-                    if expected_events > 0 {
-                        if rows.len() != expected_events {
-                            return Err(errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
-                                .with_context(format!(
-                                    "{} batch wrote {} of {} events",
-                                    #table_name,
-                                    rows.len(),
-                                    expected_events
-                                ))
-                                .into());
-                        }
-
-                        let recorded_at = rows
-                            .first()
-                            .ok_or(sqlx::Error::RowNotFound)
-                            .and_then(|row| row.try_get("recorded_at"))?;
-                        for entity in entities.iter_mut() {
-                            let events = Self::extract_events(entity);
-                            if events.any_new() {
-                                events.mark_new_events_persisted_at(recorded_at);
-                            }
-                        }
-
-                        #post_persist_check
-                    }
+                    #exec_tail
 
                     Ok(())
                 }.await;
@@ -370,6 +453,43 @@ mod tests {
         });
         assert!(out.contains("all_contexts"));
         assert!(out.contains("context"));
+    }
+
+    #[test]
+    fn root_delete_all_checks_and_bumps_the_version_for_the_batch() {
+        let out = output(parse_quote! {
+            #[es_repo(entity = "Order", delete = "soft")]
+            struct Orders {
+                pool: sqlx::PgPool,
+                #[es_repo(nested)]
+                items: OrderItems,
+            }
+        });
+        assert!(out.contains("SET version = orders.version + 1"), "{out}");
+        assert!(
+            out.contains("UNNEST($1, $2::INT[]) AS unnested(id, version)"),
+            "{out}"
+        );
+        assert!(out.contains("orders.version = unnested.version"), "{out}");
+        assert!(out.contains("COALESCE($3, NOW())"), "{out}");
+        assert!(out.contains("AggregateVersion :: loaded"), "{out}");
+    }
+
+    #[test]
+    fn mid_level_delete_all_carries_no_version() {
+        let out = output(parse_quote! {
+            #[es_repo(
+                entity = "OrderItem",
+                delete = "soft",
+                columns(order_id(ty = "OrderId", update(persist = false), parent))
+            )]
+            struct OrderItems {
+                pool: sqlx::PgPool,
+                #[es_repo(nested)]
+                notes: ItemNotes,
+            }
+        });
+        assert!(!out.contains("version"), "{out}");
     }
 
     #[test]

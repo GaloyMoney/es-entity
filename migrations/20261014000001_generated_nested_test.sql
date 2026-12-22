@@ -4,6 +4,7 @@
 -- rejecting even though `racks` itself is a primary key and nothing else.
 CREATE TABLE pallets (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
 CREATE TABLE pallet_events (
@@ -32,6 +33,7 @@ CREATE TABLE pallet_item_events (
 
 CREATE TABLE racks (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
 CREATE TABLE rack_events (

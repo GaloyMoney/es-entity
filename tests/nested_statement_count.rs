@@ -168,11 +168,11 @@ async fn nested_list_by_id_is_one_statement() -> anyhow::Result<()> {
     Ok(())
 }
 
-/// An `update` that removes nothing issues exactly the statements it did
-/// before nested children could be deleted: the children flush is a no-op for
-/// a plain `Nested<T>` and for a `Nested<T, SoftDelete>` with nothing removed.
+/// A child-only `update` that removes nothing issues the child statement plus
+/// the one root statement that checks and bumps the aggregate version.
 #[tokio::test]
-async fn nested_update_without_removals_statement_count_is_unchanged() -> anyhow::Result<()> {
+async fn nested_child_only_update_is_the_child_statement_plus_one_root_statement()
+-> anyhow::Result<()> {
     let pool = init_pool().await?;
     let orders = Orders::new(pool);
 
@@ -188,8 +188,9 @@ async fn nested_update_without_removals_statement_count_is_unchanged() -> anyhow
 
     orders.update(&mut order).await?;
 
-    // Measured on origin/main (5da252e1), before the removal support landed.
-    assert_eq!(counter.get(), 2);
+    // Was 2 on origin/main (5da252e1): the child statement and the COMMIT.
+    // The root statement (version check + bump) is the third.
+    assert_eq!(counter.get(), 3);
 
     Ok(())
 }

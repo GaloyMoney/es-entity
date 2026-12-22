@@ -99,7 +99,7 @@ async fn update_persisting_only_a_foreign_key_column_returns_repo_fault() -> any
     let pool = helpers::init_pool().await?;
     let order_id = OrderId::new();
     sqlx::query!(
-        "INSERT INTO orders (id, created_at) VALUES ($1, now())",
+        "INSERT INTO orders (id, version, created_at) VALUES ($1, 1, now())",
         order_id as OrderId
     )
     .execute(&pool)
