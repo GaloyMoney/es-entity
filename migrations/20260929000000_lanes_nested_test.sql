@@ -4,7 +4,7 @@
 
 CREATE TABLE lane_parents (
   id UUID PRIMARY KEY,
-  version INT NOT NULL DEFAULT 1,
+  version INT NOT NULL,
   deleted BOOL DEFAULT false,
   created_at TIMESTAMPTZ NOT NULL
 );

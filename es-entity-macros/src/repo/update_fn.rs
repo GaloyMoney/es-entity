@@ -20,6 +20,10 @@ pub struct UpdateFn<'a> {
     columns: &'a Columns,
     constraint_violation: syn::Ident,
     nested_fn_names: Vec<syn::Ident>,
+    /// The root of a nested aggregate (see `RepositoryOptions::is_root`):
+    /// its single statement also checks and bumps the aggregate `version`
+    /// and is issued whenever anything below it changed.
+    is_root: bool,
     post_persist_hook: bool,
     /// Whether the generated `update`/`update_in_op` can ever reject — see
     /// `RepositoryOptions::update_can_reject`. `false` narrows every
@@ -51,6 +55,7 @@ impl<'a> From<&'a RepositoryOptions> for UpdateFn<'a> {
                 .all_nested()
                 .map(|f| f.update_nested_fn_name())
                 .collect(),
+            is_root: opts.is_root(),
             post_persist_hook: opts.post_persist_hook.is_some(),
             update_can_reject: opts.update_can_reject(),
             write_error_ty: opts.update_error_ty(),
@@ -94,7 +99,16 @@ impl ToTokens for UpdateFn<'_> {
             .snapshot_table_name
             .map(|table| SnapshotUpsert { table });
 
-        let persist_tokens = if self.columns.updates_needed() {
+        // A repo with nested fields also writes its index row when only a
+        // descendant changed (so columns derived from children stay current);
+        // a root always has that statement, even without update columns, since
+        // it carries the aggregate version.
+        let is_root = self.is_root;
+        let nested_repo = !self.nested_fn_names.is_empty();
+        let combined = self.columns.updates_needed() || is_root;
+        let has_new = quote! { __has_new_events };
+
+        let persist_tokens = if combined {
             let assignments = self
                 .columns
                 .variable_assignments_for_update(syn::parse_quote! { entity });
@@ -102,7 +116,14 @@ impl ToTokens for UpdateFn<'_> {
             let args = self.columns.update_query_args();
 
             let events_insert = EventsInsert::new(self.events_table_name, self.event_ctx);
-            let now_p = args.len() + 1;
+            // `$1` is the id, then the columns; a root's version check is the
+            // next placeholder, ahead of `now`.
+            let version_p = args.len() + 1;
+            let now_p = if is_root {
+                version_p + 1
+            } else {
+                args.len() + 1
+            };
             let source = EventSource::PerEntityCte {
                 cte: "updated",
                 offset_param: Some(now_p + 1),
@@ -141,13 +162,63 @@ impl ToTokens for UpdateFn<'_> {
                 None => (quote! {}, String::new(), Vec::new()),
             };
 
-            let query = format!(
-                "WITH updated AS (UPDATE {} SET {} WHERE id = $1 RETURNING id){} {}",
-                self.table_name,
-                column_updates,
-                snap_cte,
-                events_insert.sql(&source, now_p, now_p + 2),
-            );
+            let query = if is_root {
+                let set = if column_updates.is_empty() {
+                    "version = version + 1".to_string()
+                } else {
+                    format!("version = version + 1, {column_updates}")
+                };
+                // The event insert rides in its own CTE so the closing
+                // one-row SELECT reports the outcome whether or not there are
+                // events: `n_updated = 0` is a lost race (stale version or
+                // vanished row).
+                format!(
+                    "WITH updated AS (UPDATE {} SET {} WHERE id = $1 AND version = ${} RETURNING id){}, \
+                     inserted AS ({}) \
+                     SELECT (SELECT COUNT(*) FROM updated) AS \"n_updated!\", \
+                     (SELECT MAX(recorded_at) FROM inserted) AS recorded_at",
+                    self.table_name,
+                    set,
+                    version_p,
+                    snap_cte,
+                    events_insert.sql(&source, now_p, now_p + 2),
+                )
+            } else {
+                format!(
+                    "WITH updated AS (UPDATE {} SET {} WHERE id = $1 RETURNING id){} {}",
+                    self.table_name,
+                    column_updates,
+                    snap_cte,
+                    events_insert.sql(&source, now_p, now_p + 2),
+                )
+            };
+
+            // A write with no events of its own (only descendants changed)
+            // must not touch the snapshot: it is a cache of the stream.
+            let snapshot_gate = if nested_repo && snapshot_upsert.is_some() {
+                quote! {
+                    let (__snapshot, __snapshot_json) = if #has_new {
+                        (__snapshot, __snapshot_json)
+                    } else {
+                        (None, None)
+                    };
+                }
+            } else {
+                quote! {}
+            };
+
+            let version_load = if is_root {
+                quote! {
+                    let __version = es_entity::AggregateVersion::loaded(entity.events())?;
+                }
+            } else {
+                quote! {}
+            };
+            let version_arg = if is_root {
+                quote! { __version, }
+            } else {
+                quote! {}
+            };
 
             let gather = events_insert.gather_per_entity(quote! { entity.events() });
 
@@ -179,39 +250,123 @@ impl ToTokens for UpdateFn<'_> {
                 None => quote! {},
             };
 
-            quote! {
-                use es_entity::errlanes::ResultExt as _;
+            if is_root {
+                quote! {
+                    use es_entity::errlanes::ResultExt as _;
 
-                #assignments
-                #constraint_values_binding
-                #gather
-                #snap_gather
+                    #version_load
+                    #assignments
+                    #constraint_values_binding
+                    #gather
+                    #snap_gather
+                    #snapshot_gate
 
-                let rows = sqlx::query!(
-                    #query,
-                    #(#args,)*
-                    #(#event_args),*
-                    #snap_args_prefixed
-                )
-                    .fetch_all(op.as_executor())
-                    .await
-                    .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
-                    #reject_handling?;
+                    let __row = sqlx::query!(
+                        #query,
+                        #(#args,)*
+                        #version_arg
+                        #(#event_args),*
+                        #snap_args_prefixed
+                    )
+                        .fetch_one(op.as_executor())
+                        .await
+                        .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
+                        #reject_handling?;
 
-                #forgettable_code
+                    // No row updated: the version we loaded at is stale, or the
+                    // row is gone. Either way another writer got there first.
+                    if __row.n_updated == 0 {
+                        return Err(errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                            .with_context(format!("{} version conflict", #table_name))
+                            .into());
+                    }
 
-                // There are new events (checked above), so the events insert
-                // produced a row unless the CTE's UPDATE matched nothing —
-                // i.e. the index row was deleted underneath us. Report that as
-                // a lost race, matching `update_all`, rather than leaking it as
-                // an internal `Sqlx(RowNotFound)`.
-                let recorded_at = rows
-                    .first()
-                    .map(|row| row.recorded_at)
-                    .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
-                            .with_context(format!("{} row vanished", #table_name))
-                    )?;
-                let n_events = Self::extract_events(entity).mark_new_events_persisted_at(recorded_at);
+                    #forgettable_code
+
+                    es_entity::AggregateVersion::root_row_written(Self::extract_events(entity));
+                    let recorded_at = __row.recorded_at;
+                    let n_events = if #has_new {
+                        let recorded_at = recorded_at
+                            .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                                .with_context(format!("{} row vanished", #table_name))
+                            )?;
+                        Self::extract_events(entity).mark_new_events_persisted_at(recorded_at)
+                    } else {
+                        0
+                    };
+                }
+            } else if nested_repo {
+                quote! {
+                    use es_entity::errlanes::ResultExt as _;
+
+                    #assignments
+                    #constraint_values_binding
+                    #gather
+                    #snap_gather
+                    #snapshot_gate
+
+                    let rows = sqlx::query!(
+                        #query,
+                        #(#args,)*
+                        #(#event_args),*
+                        #snap_args_prefixed
+                    )
+                        .fetch_all(op.as_executor())
+                        .await
+                        .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
+                        #reject_handling?;
+
+                    #forgettable_code
+
+                    // A mid-level repo rewrites its columns when only
+                    // descendants changed; then there is no event row to read.
+                    // With events, no row means the index row vanished.
+                    let recorded_at = rows.first().map(|row| row.recorded_at);
+                    let n_events = if #has_new {
+                        let recorded_at = recorded_at
+                            .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                                .with_context(format!("{} row vanished", #table_name))
+                            )?;
+                        Self::extract_events(entity).mark_new_events_persisted_at(recorded_at)
+                    } else {
+                        0
+                    };
+                }
+            } else {
+                quote! {
+                    use es_entity::errlanes::ResultExt as _;
+
+                    #assignments
+                    #constraint_values_binding
+                    #gather
+                    #snap_gather
+
+                    let rows = sqlx::query!(
+                        #query,
+                        #(#args,)*
+                        #(#event_args),*
+                        #snap_args_prefixed
+                    )
+                        .fetch_all(op.as_executor())
+                        .await
+                        .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
+                        #reject_handling?;
+
+                    #forgettable_code
+
+                    // There are new events (checked above), so the events insert
+                    // produced a row unless the CTE's UPDATE matched nothing —
+                    // i.e. the index row was deleted underneath us. Report that as
+                    // a lost race, matching `update_all`, rather than leaking it as
+                    // an internal `Sqlx(RowNotFound)`.
+                    let recorded_at = rows
+                        .first()
+                        .map(|row| row.recorded_at)
+                        .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                                .with_context(format!("{} row vanished", #table_name))
+                        )?;
+                    let n_events = Self::extract_events(entity).mark_new_events_persisted_at(recorded_at);
+                }
             }
         } else if snapshot_upsert.is_some() {
             quote! {
@@ -250,11 +405,18 @@ impl ToTokens for UpdateFn<'_> {
             }
         };
 
+        // A repo with nested fields keeps `recorded_at` optional (a write
+        // with no events of its own has none); a snapshot is only written, and
+        // so only compacted, when there are events.
+        let recorded_at_expr = if combined && nested_repo {
+            quote! { recorded_at.expect("a write with events has a recorded_at") }
+        } else {
+            quote! { recorded_at }
+        };
         let compact_code = match &snapshot_upsert {
-            Some(su) => su.compact_per_entity(
-                quote! { Self::extract_events(entity) },
-                quote! { recorded_at },
-            ),
+            Some(su) => {
+                su.compact_per_entity(quote! { Self::extract_events(entity) }, recorded_at_expr)
+            }
             None => quote! {},
         };
 
@@ -298,12 +460,51 @@ impl ToTokens for UpdateFn<'_> {
         #[cfg(not(feature = "instrument"))]
         let (instrument_attr, record_id, error_recording) = (quote! {}, quote! {}, quote! {});
 
+        // With nested fields the write may carry no events of the entity's
+        // own (only descendants changed): the hook sees only real persists.
         let post_persist_check = if self.post_persist_hook {
-            quote! {
+            let call = quote! {
                 self.execute_post_persist_hook(op, &entity, entity.events().last_persisted(n_events)).await?;
+            };
+            if nested_repo {
+                quote! { if n_events > 0 { #call } }
+            } else {
+                call
             }
         } else {
             quote! {}
+        };
+
+        // The pending-work check must run before the nested phase, which
+        // drains new and removed children and marks child events persisted.
+        let nested_and_guard = if nested_repo {
+            let pending_decl = combined.then(|| {
+                quote! { let __pending_nested = es_entity::EsEntity::__has_pending_nested(&*entity); }
+            });
+            let pending_cond = combined.then(|| quote! { && !__pending_nested });
+            let child_only_refresh = (combined && stale_refresh.is_some()).then(|| {
+                quote! { if !#has_new { #stale_refresh } }
+            });
+            quote! {
+                #pending_decl
+                #(#nested)*
+
+                let __has_new_events = Self::extract_events(entity).any_new();
+                if !__has_new_events #pending_cond {
+                    #stale_refresh
+                    return Ok(0);
+                }
+                #child_only_refresh
+            }
+        } else {
+            quote! {
+                #(#nested)*
+
+                if !Self::extract_events(entity).any_new() {
+                    #stale_refresh
+                    return Ok(0);
+                }
+            }
         };
 
         let standalone = (!self.in_op_only).then(|| {
@@ -344,12 +545,7 @@ impl ToTokens for UpdateFn<'_> {
             {
                 let __result: Result<usize, #write_error_ty> = async {
                     #record_id
-                    #(#nested)*
-
-                    if !Self::extract_events(entity).any_new() {
-                        #stale_refresh
-                        return Ok(0);
-                    }
+                    #nested_and_guard
 
                     #persist_tokens
 
@@ -400,6 +596,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -512,6 +709,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: false,
             write_error_ty: quote! { es_entity::RepoFault },
@@ -531,6 +729,105 @@ mod tests {
             !out.contains("RepoWriteError"),
             "RepoWriteError must not appear when update_can_reject is false: {out}"
         );
+    }
+
+    fn render(is_root: bool, with_columns: bool, nested: bool) -> String {
+        let id = syn::parse_str("EntityId").unwrap();
+        let entity = Ident::new("Entity", Span::call_site());
+        let columns = if with_columns {
+            Columns::new(
+                &id,
+                [Column::new(
+                    Ident::new("name", Span::call_site()),
+                    syn::parse_str("String").unwrap(),
+                )],
+            )
+        } else {
+            let mut columns = Columns::default();
+            columns.set_id_column(&id);
+            columns
+        };
+        let event = Ident::new("EntityEvent", Span::call_site());
+        let update_fn = UpdateFn {
+            in_op_only: false,
+            entity: &entity,
+            id: &id,
+            event: &event,
+            table_name: "entities",
+            events_table_name: "entity_events",
+            event_ctx: false,
+            forgettable_table_name: None,
+            snapshot_table_name: None,
+            constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
+            columns: &columns,
+            nested_fn_names: if nested {
+                vec![Ident::new("update_nested_children", Span::call_site())]
+            } else {
+                Vec::new()
+            },
+            is_root,
+            post_persist_hook: false,
+            update_can_reject: true,
+            write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
+            #[cfg(feature = "instrument")]
+            repo_name_snake: "test_repo".to_string(),
+        };
+        let mut tokens = TokenStream::new();
+        update_fn.to_tokens(&mut tokens);
+        tokens.to_string()
+    }
+
+    #[test]
+    fn root_update_checks_and_bumps_the_version_in_one_statement() {
+        for with_columns in [true, false] {
+            let out = render(true, with_columns, true);
+            assert!(out.contains("SET version = version + 1"), "{out}");
+            assert!(out.contains("AND version = $"), "{out}");
+            assert!(
+                out.contains("inserted AS (INSERT INTO entity_events"),
+                "{out}"
+            );
+            assert!(out.contains("AS \\\"n_updated!\\\""), "{out}");
+            assert!(
+                out.contains("AggregateVersion :: loaded (entity . events ())"),
+                "{out}"
+            );
+            assert!(
+                out.contains("AggregateVersion :: root_row_written"),
+                "{out}"
+            );
+            assert!(out.contains("version conflict"), "{out}");
+            // Asked before the nested phase, which drains the evidence.
+            let pending = out.find("__has_pending_nested").expect("pending check");
+            let nested_call = out.find("update_nested_children").expect("nested call");
+            assert!(pending < nested_call, "{out}");
+        }
+    }
+
+    #[test]
+    fn root_without_update_columns_still_issues_the_root_statement() {
+        let out = render(true, false, true);
+        assert!(out.contains("sqlx :: query !"), "{out}");
+        assert!(!out.contains("persist_events"), "{out}");
+    }
+
+    #[test]
+    fn mid_level_and_flat_updates_carry_no_version() {
+        for nested in [true, false] {
+            let out = render(false, true, nested);
+            assert!(!out.contains("version = version + 1"), "{out}");
+            assert!(!out.contains("AggregateVersion"), "{out}");
+            assert!(!out.contains("n_updated"), "{out}");
+        }
+    }
+
+    #[test]
+    fn mid_level_with_columns_rewrites_them_for_descendant_only_changes() {
+        let out = render(false, true, true);
+        assert!(out.contains("__pending_nested"), "{out}");
+        // Without columns a mid-level repo has nothing to rewrite.
+        let out = render(false, false, true);
+        assert!(!out.contains("__pending_nested"), "{out}");
     }
 
     #[test]
@@ -555,6 +852,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -650,6 +948,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -704,6 +1003,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },

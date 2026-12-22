@@ -304,6 +304,24 @@ impl ToTokens for EsEntity {
 
         let hydrator = self.hydrator_tokens(&event, &snapshot);
 
+        let has_pending_nested = {
+            let pending: Vec<_> = self
+                .nested_fields()
+                .into_iter()
+                .map(|f| {
+                    let field = &f.ident;
+                    quote! { self.#field.has_pending() }
+                })
+                .collect();
+            (!pending.is_empty()).then(|| {
+                quote! {
+                    fn __has_pending_nested(&self) -> bool {
+                        #(#pending)||*
+                    }
+                }
+            })
+        };
+
         tokens.append_all(quote! {
             #hydrator
 
@@ -321,6 +339,7 @@ impl ToTokens for EsEntity {
                 fn __entity_id(&self) -> &<#event as es_entity::EsEvent>::EntityId {
                     &self.id
                 }
+                #has_pending_nested
             }
 
             #(#nested)*
@@ -553,6 +572,9 @@ mod tests {
                 }
                 fn __entity_id(&self) -> &<UserEvent as es_entity::EsEvent>::EntityId {
                     &self.id
+                }
+                fn __has_pending_nested(&self) -> bool {
+                    self.children.has_pending()
                 }
             }
 

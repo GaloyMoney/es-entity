@@ -19,6 +19,8 @@ pub struct CreateAllFn<'a> {
     columns: &'a Columns,
     constraint_violation: syn::Ident,
     nested_fn_names: Vec<syn::Ident>,
+    /// The root of a nested aggregate: inserts `version = 1`.
+    is_root: bool,
     post_hydrate_hook: bool,
     post_persist_hook: bool,
     id_source: IdSourceOpt,
@@ -52,6 +54,7 @@ impl<'a> From<&'a RepositoryOptions> for CreateAllFn<'a> {
                 .all_nested()
                 .map(|f| f.create_nested_fn_name())
                 .collect(),
+            is_root: opts.is_root(),
             columns: &opts.columns,
             post_hydrate_hook: opts.post_hydrate_hook.is_some(),
             post_persist_hook: opts.post_persist_hook.is_some(),
@@ -104,13 +107,31 @@ impl ToTokens for CreateAllFn<'_> {
         let events_insert = EventsInsert::new(self.events_table_name, self.event_ctx);
         let source = EventSource::BatchCte { cte: "new_rows" };
 
+        // A root starts its aggregate version at the literal 1.
+        let (version_column, version_value) = if self.is_root {
+            ("version, ", "1, ")
+        } else {
+            ("", "")
+        };
+        let set_versions = if self.is_root {
+            quote! {
+                for events in all_events.iter_mut() {
+                    es_entity::AggregateVersion::root_row_written(events);
+                }
+            }
+        } else {
+            quote! {}
+        };
+
         let query = format!(
-            "WITH new_rows AS (INSERT INTO {} (created_at, {}) \
-            SELECT COALESCE($1, NOW()), unnested.{} \
+            "WITH new_rows AS (INSERT INTO {} (created_at, {}{}) \
+            SELECT COALESCE($1, NOW()), {}unnested.{} \
             FROM UNNEST({}) \
             AS unnested({}) RETURNING id) {}",
             table_name,
+            version_column,
             column_names.join(", "),
+            version_value,
             column_names.join(", unnested."),
             placeholders,
             column_names.join(", "),
@@ -277,6 +298,7 @@ impl ToTokens for CreateAllFn<'_> {
         // `-D warnings`).
         let post_checks_phase = if self.post_hydrate_hook || self.post_persist_hook {
             quote! {
+                #set_versions
                 let mut n_events_by_entity: Vec<usize> = Vec::new();
                 for (events, n_events) in all_events.into_iter().zip(n_persisted) {
                     let entity = Self::hydrate_entity(events)?;
@@ -293,6 +315,7 @@ impl ToTokens for CreateAllFn<'_> {
             }
         } else {
             quote! {
+                #set_versions
                 for (events, _n_events) in all_events.into_iter().zip(n_persisted) {
                     let entity = Self::hydrate_entity(events)?;
                     entities.push(entity);
@@ -438,6 +461,7 @@ mod tests {
             constraint_violation,
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_hydrate_hook: false,
             post_persist_hook: false,
             id_source: IdSourceOpt::Caller,

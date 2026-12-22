@@ -283,6 +283,15 @@ pub trait EsEntity: TryFromEvents<Self::Event, Self::Snapshot> + Send {
     /// the events are stored under. Implemented by the derive.
     #[doc(hidden)]
     fn __entity_id(&self) -> &<Self::Event as EsEvent>::EntityId;
+
+    /// Whether any nested field (at any depth) has new or removed children,
+    /// or a persisted child with new events. Overridden by the derive for
+    /// entities with nested fields; asked by the repo before its nested write
+    /// phase, which drains all of it.
+    #[doc(hidden)]
+    fn __has_pending_nested(&self) -> bool {
+        false
+    }
 }
 
 /// Required trait for all repositories to be compatible with es-entity and generate functions.

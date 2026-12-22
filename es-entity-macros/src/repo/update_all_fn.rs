@@ -20,6 +20,9 @@ pub struct UpdateAllFn<'a> {
     columns: &'a Columns,
     constraint_violation: syn::Ident,
     nested_fn_names: Vec<syn::Ident>,
+    /// The root of a nested aggregate: one more `version` array in the batch
+    /// statement, checked and bumped for every kept entity.
+    is_root: bool,
     post_persist_hook: bool,
     /// Whether the repo's own batch statement can reject — see
     /// `RepositoryOptions::update_can_reject`. `false` narrows the
@@ -51,6 +54,7 @@ impl<'a> From<&'a RepositoryOptions> for UpdateAllFn<'a> {
                 .all_nested()
                 .map(|f| f.update_nested_fn_name())
                 .collect(),
+            is_root: opts.is_root(),
             post_persist_hook: opts.post_persist_hook.is_some(),
             update_can_reject: opts.update_can_reject(),
             write_error_ty: opts.update_error_ty(),
@@ -192,10 +196,17 @@ impl UpdateAllFn<'_> {
         // and the event arrays can be gathered in the same pass and written by
         // a single statement; the events insert joins the `updated` CTE, which
         // orders the index write first and detects rows that vanished.
-        let (vec_declarations, per_entity_pushes, persist_tokens, compact_tokens) = if self
-            .columns
-            .updates_needed()
-        {
+        //
+        // A repo with nested fields also writes the index row of an entity
+        // whose descendants changed (so columns derived from children stay
+        // current), and a root always does, since the row carries the
+        // aggregate version. `pending_nested` records which entities that is
+        // true for, before the nested phase drains the evidence.
+        let is_root = self.is_root;
+        let nested_repo = !self.nested_fn_names.is_empty();
+        let combined = self.columns.updates_needed() || is_root;
+        let tracks_pending = nested_repo && combined;
+        let (vec_declarations, per_entity_pushes, persist_tokens, compact_tokens) = if combined {
             let (vecs, pushes, bind_tokens) = self
                 .columns
                 .update_all_arg_parts(syn::parse_quote! { entity });
@@ -209,7 +220,10 @@ impl UpdateAllFn<'_> {
             let column_list = column_names.join(", ");
             let table_name = self.table_name;
 
-            let now_p = n_columns + 1;
+            // A root's loaded versions are one more array, right after the
+            // columns and ahead of `now`.
+            let version_p = n_columns + 1;
+            let now_p = n_columns + 1 + usize::from(is_root);
             let source = EventSource::BatchCte { cte: "updated" };
             let n_event_args = events_insert.arg_exprs(&source).len();
 
@@ -231,29 +245,120 @@ impl UpdateAllFn<'_> {
                         .bind(&__snap_firsts)
                         .bind(<<#entity as es_entity::EsEntity>::Snapshot as es_entity::EsSnapshot>::FINGERPRINT)
                     };
-                    let compact =
-                        su.compact_batch(quote! { #iter_mut_ref }, quote! { recorded_at });
+                    // With nested fields `recorded_at` is optional (a batch
+                    // of descendant-only changes has no event rows), but only
+                    // entities with events are ever compacted.
+                    let recorded_at_expr = if nested_repo {
+                        quote! { recorded_at.expect("a write with events has a recorded_at") }
+                    } else {
+                        quote! { recorded_at }
+                    };
+                    let compact = su.compact_batch(quote! { #iter_mut_ref }, recorded_at_expr);
                     (cte, binds, compact)
                 }
                 None => (String::new(), quote! {}, quote! {}),
             };
-
-            let query = format!(
-                "WITH updated AS (UPDATE {table_name} SET {set_clause} \
-                     FROM UNNEST({placeholders}) \
-                     AS unnested({column_list}) \
-                     WHERE {table_name}.id = unnested.id RETURNING {table_name}.id){snap_cte} {}",
-                events_insert.sql(&source, now_p, now_p + 1),
-            );
 
             let event_binds = events_insert
                 .arg_exprs(&source)
                 .into_iter()
                 .map(|expr| quote! { .bind(#expr) });
 
-            (
-                Some(vecs),
-                Some(pushes),
+            let persist_tokens = if is_root {
+                // The event insert rides in its own CTE so the closing
+                // one-row SELECT reports how many index rows matched their
+                // loaded version, whether or not any entity has events.
+                let query = format!(
+                    "WITH updated AS (UPDATE {table_name} SET version = {table_name}.version + 1{set_sep}{set_clause} \
+                         FROM UNNEST({placeholders}, ${version_p}::INT[]) \
+                         AS unnested({column_list}, version) \
+                         WHERE {table_name}.id = unnested.id AND {table_name}.version = unnested.version \
+                         RETURNING {table_name}.id){snap_cte}, \
+                     inserted AS ({}) \
+                     SELECT (SELECT COUNT(*) FROM updated) AS n_updated, \
+                     (SELECT MAX(recorded_at) FROM inserted) AS recorded_at",
+                    events_insert.sql(&source, now_p, now_p + 1),
+                    set_sep = if set_clause.is_empty() { "" } else { ", " },
+                );
+                quote! {
+                    #narrow_import
+                    let __row = sqlx::query(#query)
+                        #(#bind_tokens)*
+                        .bind(&__versions)
+                        #(#event_binds)*
+                        #snap_binds
+                        .fetch_one(op.as_executor())
+                        .await
+                        .map_err(|e| Self::classify_update_write(e, format!("{} batch conflict", #table_name)))
+                        #narrow_call?;
+
+                    // Every kept entity's row must have matched its loaded
+                    // version: a short count is a lost race, and the whole
+                    // call fails with it.
+                    let n_updated: i64 = __row.try_get("n_updated")?;
+                    if n_updated as usize != n_kept {
+                        return Err(errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                                .with_context(format!(
+                                    "{} version conflict: batch updated {} of {} rows",
+                                    #table_name,
+                                    n_updated,
+                                    n_kept
+                                ))
+                                .into());
+                    }
+
+                    #forgettable_insert
+
+                    let recorded_at: Option<es_entity::prelude::chrono::DateTime<es_entity::prelude::chrono::Utc>> = __row.try_get("recorded_at")?;
+                    for (__idx, entity) in #iter_mut_ref.enumerate() {
+                        let events = Self::extract_events(entity);
+                        let __had_events = events.any_new();
+                        if !__had_events && !__pending_nested[__idx] {
+                            continue;
+                        }
+                        es_entity::AggregateVersion::root_row_written(events);
+                        if __had_events {
+                            events.mark_new_events_persisted_at(
+                                recorded_at.ok_or(sqlx::Error::RowNotFound)?,
+                            );
+                        }
+                    }
+                }
+            } else {
+                let query = format!(
+                    "WITH updated AS (UPDATE {table_name} SET {set_clause} \
+                         FROM UNNEST({placeholders}) \
+                         AS unnested({column_list}) \
+                         WHERE {table_name}.id = unnested.id RETURNING {table_name}.id){snap_cte} {}",
+                    events_insert.sql(&source, now_p, now_p + 1),
+                );
+                // A repo with nested fields rewrites the columns of entities
+                // with descendant-only changes too; those have no event rows.
+                let (recorded_at_tokens, mark_tokens) = if nested_repo {
+                    (
+                        quote! {
+                            let recorded_at: Option<es_entity::prelude::chrono::DateTime<es_entity::prelude::chrono::Utc>> = match rows.first() {
+                                Some(row) => Some(row.try_get("recorded_at")?),
+                                None => None,
+                            };
+                        },
+                        quote! {
+                            events.mark_new_events_persisted_at(
+                                recorded_at.ok_or(sqlx::Error::RowNotFound)?,
+                            );
+                        },
+                    )
+                } else {
+                    (
+                        quote! {
+                            let recorded_at = rows
+                                .first()
+                                .ok_or(sqlx::Error::RowNotFound)
+                                .and_then(|row| row.try_get("recorded_at"))?;
+                        },
+                        quote! { events.mark_new_events_persisted_at(recorded_at); },
+                    )
+                };
                 quote! {
                     #narrow_import
                     let expected_events = all_ids.len();
@@ -284,19 +389,17 @@ impl UpdateAllFn<'_> {
                                 .into());
                     }
 
-                    let recorded_at = rows
-                        .first()
-                        .ok_or(sqlx::Error::RowNotFound)
-                        .and_then(|row| row.try_get("recorded_at"))?;
+                    #recorded_at_tokens
                     for entity in #iter_mut_ref {
                         let events = Self::extract_events(entity);
                         if events.any_new() {
-                            events.mark_new_events_persisted_at(recorded_at);
+                            #mark_tokens
                         }
                     }
-                },
-                compact_tokens,
-            )
+                }
+            };
+
+            (Some(vecs), Some(pushes), persist_tokens, compact_tokens)
         } else {
             (
                 None,
@@ -321,7 +424,7 @@ impl UpdateAllFn<'_> {
 
         // Gathering of the event arrays only happens for the combined path;
         // the no-index-column path defers entirely to `persist_events_batch`.
-        let (event_collection_vars, event_collection_pushes) = if self.columns.updates_needed() {
+        let (event_collection_vars, event_collection_pushes) = if combined {
             let batch_declarations = events_insert.batch_declarations(id_type);
             let gather =
                 events_insert.gather_batch(quote! { entity.events() }, quote! { &entity.id });
@@ -343,6 +446,14 @@ impl UpdateAllFn<'_> {
                     )
                 }
                 None => (quote! {}, quote! {}),
+            };
+            // An entity kept only for descendant changes has no events, and
+            // a snapshot is a cache of the stream, not part of the aggregate
+            // write: it must not be (re)written for it.
+            let snap_gather = if nested_repo && !snap_gather.is_empty() {
+                quote! { if entity.events().any_new() { #snap_gather } }
+            } else {
+                snap_gather
             };
 
             (
@@ -407,6 +518,27 @@ impl UpdateAllFn<'_> {
             quote! {}
         };
 
+        // Which entities the batch statement covers: those with new events,
+        // and (for a repo that rewrites columns of descendant-only changes)
+        // those whose descendants changed. The pending-work answer is taken
+        // before the nested phase, which drains the evidence.
+        let (pending_decl, version_decl) = if tracks_pending {
+            (
+                quote! {
+                    let __pending_nested: Vec<bool> = #iter_ref
+                        .map(|entity| es_entity::EsEntity::__has_pending_nested(entity))
+                        .collect();
+                },
+                if is_root {
+                    quote! { let mut __versions: Vec<i32> = Vec::new(); }
+                } else {
+                    quote! {}
+                },
+            )
+        } else {
+            (quote! {}, quote! {})
+        };
+
         // A clean entity whose loaded state had no matching snapshot (a
         // fingerprint change, or one that predates `snapshot` altogether)
         // gets one chance per call to refresh here — dirty entities either
@@ -421,6 +553,52 @@ impl UpdateAllFn<'_> {
                 }
             }
         });
+
+        let gather_loop = if tracks_pending {
+            let version_push = if is_root {
+                quote! {
+                    __versions.push(es_entity::AggregateVersion::loaded(entity.events())?);
+                }
+            } else {
+                quote! {}
+            };
+            quote! {
+                let mut n_kept = 0usize;
+                for (__idx, entity) in #iter_ref.enumerate() {
+                    if !entity.events().any_new() && !__pending_nested[__idx] {
+                        continue;
+                    }
+                    n_kept += 1;
+
+                    #per_entity_pushes
+                    #version_push
+                    #event_collection_pushes
+                }
+
+                if n_kept == 0 {
+                    #stale_refresh_loop
+                    return Ok(0);
+                }
+            }
+        } else {
+            quote! {
+                let mut has_new_events = false;
+                for entity in #iter_ref {
+                    if !entity.events().any_new() {
+                        continue;
+                    }
+                    has_new_events = true;
+
+                    #per_entity_pushes
+                    #event_collection_pushes
+                }
+
+                if !has_new_events {
+                    #stale_refresh_loop
+                    return Ok(0);
+                }
+            }
+        };
 
         let standalone_wrapper =
             (matches!(mode, BatchMode::OwnedSlice) && !self.in_op_only).then(|| {
@@ -459,26 +637,14 @@ impl UpdateAllFn<'_> {
                         return Ok(0);
                     }
 
+                    #pending_decl
                     #nested_phase
 
                     #vec_declarations
                     #event_collection_vars
+                    #version_decl
 
-                    let mut has_new_events = false;
-                    for entity in #iter_ref {
-                        if !entity.events().any_new() {
-                            continue;
-                        }
-                        has_new_events = true;
-
-                        #per_entity_pushes
-                        #event_collection_pushes
-                    }
-
-                    if !has_new_events {
-                        #stale_refresh_loop
-                        return Ok(0);
-                    }
+                    #gather_loop
 
                     #persist_tokens
 
@@ -539,6 +705,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -791,6 +958,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -955,6 +1123,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: false,
             write_error_ty: quote! { es_entity::RepoFault },
@@ -1002,6 +1171,7 @@ mod tests {
             constraint_violation: syn::Ident::new("EntityConstraintViolation", Span::call_site()),
             columns: &columns,
             nested_fn_names: Vec::new(),
+            is_root: false,
             post_persist_hook: false,
             update_can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },

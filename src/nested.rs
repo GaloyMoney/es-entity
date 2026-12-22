@@ -55,6 +55,20 @@ impl<T: EsEntity> Nested<T, SoftDelete> {
 }
 
 impl<T: EsEntity, D> Nested<T, D> {
+    /// Whether anything under this field needs writing: new or removed
+    /// children, a persisted child with new events, or a persisted child that
+    /// has pending nested work itself. Must be asked before the nested write
+    /// phase, which drains all of it.
+    #[doc(hidden)]
+    pub fn has_pending(&self) -> bool {
+        !self.new_entities.is_empty()
+            || !self.removed.is_empty()
+            || self
+                .entities
+                .values()
+                .any(|e| e.events().any_new() || e.__has_pending_nested())
+    }
+
     #[doc(hidden)]
     pub fn take_removed(&mut self) -> Vec<T> {
         std::mem::take(&mut self.removed)

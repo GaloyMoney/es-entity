@@ -58,8 +58,9 @@ pub struct HydrationRow<Id> {
     pub snapshot_first_recorded_at: Option<DateTime<Utc>>,
     pub snapshot_forgettable_payload: Option<serde_json::Value>,
     /// The aggregate version of the root's index row; only set by the tree
-    /// query, on the rows of a root (see `tree_query`).
-    pub version: Option<i32>,
+    /// query, on the rows of a root (see `tree_query`). Crate-private so no
+    /// outside code can hydrate an entity with a version of its choosing.
+    pub(crate) version: Option<i32>,
 }
 
 impl<Id> From<GenericEvent<Id>> for HydrationRow<Id> {
@@ -181,6 +182,35 @@ impl<T: Clone + EsEvent, S: EsSnapshot + Clone> Clone for EntityEvents<T, S> {
     }
 }
 
+/// The whole public surface of an aggregate root's version, for generated
+/// code only. Both functions have no `self` receiver, so they can only be
+/// called by full path (`es_entity::AggregateVersion::loaded(..)`), never as
+/// methods even where `use es_entity::*` brings the trait into scope; and
+/// neither takes a number, so no call can put an arbitrary version in.
+#[doc(hidden)]
+pub trait AggregateVersion {
+    /// The version the aggregate was loaded at, to bind into the root
+    /// statement. `Fatal::invariant` when the entity has none, i.e. it was
+    /// not loaded through its repo.
+    fn loaded(events: &Self) -> Result<i32, crate::errlanes::Fatal>;
+
+    /// Records that this entity's root statement succeeded: `None` becomes
+    /// `Some(1)` (after a root create), `Some(v)` becomes `Some(v + 1)`.
+    fn root_row_written(events: &mut Self);
+}
+
+impl<T: EsEvent, S: EsSnapshot> AggregateVersion for EntityEvents<T, S> {
+    fn loaded(events: &Self) -> Result<i32, crate::errlanes::Fatal> {
+        events.aggregate_version.ok_or_else(|| {
+            crate::errlanes::Fatal::invariant("aggregate root was not loaded through its repo")
+        })
+    }
+
+    fn root_row_written(events: &mut Self) {
+        events.aggregate_version = Some(events.aggregate_version.map_or(1, |v| v + 1));
+    }
+}
+
 /// Rebuilds an entity from its container and checks that the entity's own
 /// id is the container's. An `Initialized { id }` payload is user data on
 /// every path, so nothing else ties it to the id the events are stored
@@ -232,18 +262,6 @@ where
             new_events,
             aggregate_version: None,
         }
-    }
-
-    /// The aggregate version this root was loaded at, if any.
-    #[doc(hidden)]
-    pub fn aggregate_version(&self) -> Option<i32> {
-        self.aggregate_version
-    }
-
-    /// Records the aggregate version after a successful root write.
-    #[doc(hidden)]
-    pub fn set_aggregate_version(&mut self, version: i32) {
-        self.aggregate_version = Some(version);
     }
 
     /// Returns a reference to the entity's identifier
@@ -861,7 +879,7 @@ mod tests {
             versioned_row(id, 2, None),
         ];
         let entity: DummyEntity = EntityEvents::load_first(rows).unwrap().unwrap();
-        assert_eq!(entity.events.aggregate_version(), Some(7));
+        assert_eq!(entity.events.aggregate_version, Some(7));
     }
 
     #[test]
@@ -872,7 +890,7 @@ mod tests {
             None,
         )];
         let entity: DummyEntity = EntityEvents::load_first(rows).unwrap().unwrap();
-        assert_eq!(entity.events.aggregate_version(), None);
+        assert_eq!(entity.events.aggregate_version, None);
     }
 
     #[test]
@@ -884,7 +902,7 @@ mod tests {
         let (entities, _): (Vec<DummyEntity>, _) = EntityEvents::load_n(rows, 2).unwrap();
         let versions: Vec<_> = entities
             .iter()
-            .map(|e| e.events.aggregate_version())
+            .map(|e| e.events.aggregate_version)
             .collect();
         assert_eq!(versions, vec![Some(3), Some(9)]);
     }
@@ -898,16 +916,21 @@ mod tests {
         )];
         let mut entity: DummyEntity = EntityEvents::load_first(rows).unwrap().unwrap();
         let taken = entity.events.forget_and_take(|_| {});
-        assert_eq!(taken.aggregate_version(), Some(4));
-        assert_eq!(entity.events.aggregate_version(), Some(4));
+        assert_eq!(taken.aggregate_version, Some(4));
+        assert_eq!(entity.events.aggregate_version, Some(4));
     }
 
     #[test]
-    fn set_aggregate_version_is_visible() {
+    fn aggregate_version_trait_loads_and_advances() {
         let mut events = EntityEvents::<DummyEntityEvent>::init(Uuid::nil(), []);
-        assert_eq!(events.aggregate_version(), None);
-        events.set_aggregate_version(1);
-        assert_eq!(events.aggregate_version(), Some(1));
+        // Not loaded through a repo: an invariant fault, never a default.
+        assert!(<EntityEvents<DummyEntityEvent> as AggregateVersion>::loaded(&events).is_err());
+        // A create takes `None` to 1, every later root write adds 1.
+        AggregateVersion::root_row_written(&mut events);
+        assert_eq!(events.aggregate_version, Some(1));
+        assert_eq!(AggregateVersion::loaded(&events).unwrap(), 1);
+        AggregateVersion::root_row_written(&mut events);
+        assert_eq!(events.aggregate_version, Some(2));
     }
 
     #[test]

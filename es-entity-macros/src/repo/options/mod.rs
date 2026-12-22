@@ -416,6 +416,12 @@ impl RepositoryOptions {
         }
     }
 
+    /// The root of a nested aggregate: at least one nested field and no
+    /// `parent` column. Only a root carries the aggregate `version`.
+    pub fn is_root(&self) -> bool {
+        self.any_nested() && self.columns.parent().is_none()
+    }
+
     pub fn all_nested(&self) -> impl Iterator<Item = &RepoField> {
         if let darling::ast::Data::Struct(fields) = &self.data {
             fields.iter().filter(|f| f.nested)

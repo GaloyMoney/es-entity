@@ -61,7 +61,11 @@ impl<'a> From<&'a RepositoryOptions> for ErrorClassifier<'a> {
             index_pkey,
 
             events_table_name: opts.events_table_name(),
-            needs_write_classifier: opts.columns.updates_needed() || opts.delete.is_soft(),
+            // A root's single statement (update, forget) calls it even
+            // without update columns: it carries the aggregate version.
+            needs_write_classifier: opts.columns.updates_needed()
+                || opts.delete.is_soft()
+                || opts.is_root(),
             generated_id: opts.id_source().is_repo(),
         }
     }

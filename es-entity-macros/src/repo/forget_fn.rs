@@ -18,6 +18,9 @@ pub struct ForgetFn<'a> {
     forgettable_table_name: &'a str,
     forgettable_columns: Vec<&'a syn::Ident>,
     snapshot_table_name: Option<&'a str>,
+    /// The root of a nested aggregate: the forget goes through one root
+    /// statement that also checks and bumps the aggregate `version`.
+    is_root: bool,
     post_persist_hook: bool,
     /// `RepositoryOptions::update_can_reject`: `false` narrows the generated
     /// signatures from `RepoWriteError<CV>` to `es_entity::RepoFault`.
@@ -42,6 +45,7 @@ impl<'a> ForgetFn<'a> {
                 .expect("forgettable must be enabled"),
             forgettable_columns: opts.columns.forgettable_column_names(),
             snapshot_table_name: opts.snapshot_table_name(),
+            is_root: opts.is_root(),
             post_persist_hook: opts.post_persist_hook.is_some(),
             can_reject: opts.update_can_reject(),
             write_error_ty: opts.update_error_ty(),
@@ -89,7 +93,8 @@ impl ToTokens for ForgetFn<'_> {
         // below produce the real, forgotten snapshot afterward.
         let persist_events_snapshot_arg = self.snapshot_table_name.map(|_| quote! { , None });
 
-        let (persist_staged, count_persisted) = if self.forgettable_columns.is_empty() {
+        let is_root = self.is_root;
+        let (persist_staged, count_persisted) = if self.forgettable_columns.is_empty() && !is_root {
             let persist = if wants_hook {
                 quote! {
                     let n_events = if entity.events().any_new() {
@@ -123,16 +128,50 @@ impl ToTokens for ForgetFn<'_> {
                 .collect::<Vec<_>>()
                 .join(", ");
             let events_insert = EventsInsert::new(self.events_table_name, self.event_ctx);
+            // A root's statement binds its loaded version as `$2`, shifting
+            // everything after it by one.
+            let shift = usize::from(is_root);
             let source = EventSource::PerEntityCte {
                 cte: "updated",
-                offset_param: Some(3),
+                offset_param: Some(3 + shift),
             };
-            let combined_query = format!(
-                "WITH updated AS (UPDATE {} SET {} WHERE id = $1 RETURNING id) {}",
-                self.table_name,
-                set_clause,
-                events_insert.sql(&source, 2, 4),
-            );
+            let combined_query = if is_root {
+                let set = if set_clause.is_empty() {
+                    "version = version + 1".to_string()
+                } else {
+                    format!("version = version + 1, {set_clause}")
+                };
+                // Same shape as `update`: the closing one-row SELECT reports
+                // whether the version matched, with or without staged events.
+                format!(
+                    "WITH updated AS (UPDATE {} SET {} WHERE id = $1 AND version = $2 RETURNING id), \
+                     inserted AS ({}) \
+                     SELECT (SELECT COUNT(*) FROM updated) AS \"n_updated!\", \
+                     (SELECT MAX(recorded_at) FROM inserted) AS recorded_at",
+                    self.table_name,
+                    set,
+                    events_insert.sql(&source, 2 + shift, 4 + shift),
+                )
+            } else {
+                format!(
+                    "WITH updated AS (UPDATE {} SET {} WHERE id = $1 RETURNING id) {}",
+                    self.table_name,
+                    set_clause,
+                    events_insert.sql(&source, 2, 4),
+                )
+            };
+            let version_arg = if is_root {
+                quote! { __version, }
+            } else {
+                quote! {}
+            };
+            let version_load = if is_root {
+                quote! {
+                    let __version = es_entity::AggregateVersion::loaded(entity.events())?;
+                }
+            } else {
+                quote! {}
+            };
 
             let gather = events_insert.gather_per_entity(quote! { entity.events() });
             let event_args = events_insert.arg_exprs(&source);
@@ -148,37 +187,80 @@ impl ToTokens for ForgetFn<'_> {
                     quote! { .narrow_rejected()? },
                 )
             };
-            let persist = quote! {
-                let has_new_events = entity.events().any_new();
-                #gather
+            let persist = if is_root {
+                quote! {
+                    let has_new_events = entity.events().any_new();
+                    #version_load
+                    #gather
 
-                let rows = {
-                    #rejection_prelude
+                    let __row = {
+                        #rejection_prelude
 
-                    let id = &entity.id;
-                    sqlx::query!(
-                        #combined_query,
-                        id as &#id_type,
-                        #(#event_args),*
-                    )
-                    .fetch_all(op.as_executor())
-                    .await
-                    .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
-                    #rejection_tail
-                };
+                        let id = &entity.id;
+                        sqlx::query!(
+                            #combined_query,
+                            id as &#id_type,
+                            #version_arg
+                            #(#event_args),*
+                        )
+                        .fetch_one(op.as_executor())
+                        .await
+                        .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
+                        #rejection_tail
+                    };
+
+                    // No row updated: the version we loaded at is stale, or the
+                    // row is gone. Either way another writer got there first.
+                    if __row.n_updated == 0 {
+                        return Err(errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                            .with_context(format!("{} version conflict", #table_name))
+                            .into());
+                    }
+                    // The rebuilt entity carries the bumped version.
+                    es_entity::AggregateVersion::root_row_written(entity.events_mut());
+                }
+            } else {
+                quote! {
+                    let has_new_events = entity.events().any_new();
+                    #gather
+
+                    let rows = {
+                        #rejection_prelude
+
+                        let id = &entity.id;
+                        sqlx::query!(
+                            #combined_query,
+                            id as &#id_type,
+                            #(#event_args),*
+                        )
+                        .fetch_all(op.as_executor())
+                        .await
+                        .map_err(|e| Self::classify_update_write(e, format!("{} seq conflict", #table_name)))
+                        #rejection_tail
+                    };
+                }
             };
 
             // Marking needs the events mutably, so it waits until the payload
             // delete has had its turn with `&entity.id`. No row means the
             // CTE's UPDATE matched nothing — the entity was hard-deleted
             // underneath us; report the lost race, not an internal error.
-            let recorded_at = quote! {
-                let recorded_at = rows
-                    .first()
-                    .map(|row| row.recorded_at)
-                    .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
-                        .with_context(format!("{} row vanished", #table_name))
-                    )?;
+            let recorded_at = if is_root {
+                quote! {
+                    let recorded_at = __row.recorded_at
+                        .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                            .with_context(format!("{} row vanished", #table_name))
+                        )?;
+                }
+            } else {
+                quote! {
+                    let recorded_at = rows
+                        .first()
+                        .map(|row| row.recorded_at)
+                        .ok_or_else(|| errlanes::Transient::new(errlanes::TransientKind::OptimisticConflict)
+                            .with_context(format!("{} row vanished", #table_name))
+                        )?;
+                }
             };
             let count = if wants_hook {
                 quote! {
@@ -366,6 +448,7 @@ mod tests {
             forgettable_table_name: "entities_forgettable_payloads",
             forgettable_columns: Vec::new(),
             snapshot_table_name: None,
+            is_root: false,
             post_persist_hook: false,
             can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -419,6 +502,7 @@ mod tests {
             forgettable_table_name: "entities_forgettable_payloads",
             forgettable_columns: vec![&email],
             snapshot_table_name: None,
+            is_root: false,
             post_persist_hook: false,
             can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -465,6 +549,7 @@ mod tests {
             forgettable_table_name: "entities_forgettable_payloads",
             forgettable_columns: Vec::new(),
             snapshot_table_name: None,
+            is_root: false,
             post_persist_hook: true,
             can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
@@ -512,6 +597,7 @@ mod tests {
             forgettable_table_name: "entities_forgettable_payloads",
             forgettable_columns: vec![&email],
             snapshot_table_name: None,
+            is_root: false,
             post_persist_hook: true,
             can_reject: true,
             write_error_ty: quote! { es_entity::RepoWriteError<EntityConstraintViolation> },
