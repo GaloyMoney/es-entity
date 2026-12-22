@@ -58,8 +58,8 @@ impl fmt::Display for Lane {
 
 /// Why a [`Transient`] outcome may succeed on retry.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Eq)]
-#[cfg_attr(not(creusot), derive(PartialEq, Hash))]
+#[derive(Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(Debug, PartialEq, Hash))]
 #[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub enum TransientKind {
     OptimisticConflict,
@@ -209,8 +209,8 @@ impl Error for Transient {
 
 /// Why a [`Fatal`] outcome is a bug, a misconfiguration, or corrupt state.
 #[non_exhaustive]
-#[derive(Debug, Clone, Copy, Eq)]
-#[cfg_attr(not(creusot), derive(PartialEq, Hash))]
+#[derive(Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(Debug, PartialEq, Hash))]
 #[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub enum FatalKind {
     Invariant,

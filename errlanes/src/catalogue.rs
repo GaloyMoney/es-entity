@@ -12,11 +12,13 @@ use std::{cmp::Ordering, fmt};
 
 /// Operator level, independent of any tracing dependency in the core API.
 // Under Creusot, `PartialEq` comes from Creusot's derive, whose `eq` is proved
-// against the contract Creusot's `PartialEq` requires. A normal build uses the
-// standard derive. `Ord` is written out below, in every build, so that the
-// verified ordering is the one that ships.
-#[derive(Debug, Clone, Copy, Eq)]
-#[cfg_attr(not(creusot), derive(PartialEq))]
+// against the contract Creusot's `PartialEq` requires, and `Debug` is written
+// out in `creusot_models.rs` (nightly-2026-10-26's derive for >=5 unit
+// variants uses a packed string-table helper without a Creusot spec). A normal
+// build uses the standard derives. `Ord` is written out below, in every build,
+// so that the verified ordering is the one that ships.
+#[derive(Clone, Copy, Eq)]
+#[cfg_attr(not(creusot), derive(Debug, PartialEq))]
 #[cfg_attr(creusot, derive(creusot_std::std::cmp::PartialEq))]
 pub enum Level {
     Trace,

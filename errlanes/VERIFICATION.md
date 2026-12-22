@@ -1,7 +1,7 @@
 # Creusot contracts for errlanes
 
 errlanes carries contracts for the [Creusot](https://github.com/creusot-rs/creusot)
-verifier (v0.15.0). They let a crate that uses errlanes prove, for every input,
+verifier (v0.16.0). They let a crate that uses errlanes prove, for every input,
 which lane a failure ends in and which rejection it carries, across `?`,
 `.lift()`, `narrow_rejected()` and the other conversions.
 
@@ -74,7 +74,10 @@ knows the contract of `From::from` on a generic type and not that of
 
 `creusot_models.rs` gives `Level`, `Lane`, `TransientKind`, `FatalKind` and
 `CodeInfo` a logical model, which their `PartialEq` / `Ord` are proved against,
-and holds their `Hash` for the Creusot build.
+holds their `Hash` for the Creusot build, and provides proved `Debug` impls for
+the >=5-variant unit enums (`Level`, `TransientKind`, `FatalKind`) where
+`nightly-2026-10-26`'s `#[derive(Debug)]` lowers to a packed string-table
+helper without a Creusot specification.
 
 The `lanes!` macro lives in `lanes_macro.rs`, outside `profile`: an attribute
 macro on a module makes a `#[macro_export]` macro inside it unreachable through
@@ -137,7 +140,7 @@ propagates it through `derive(Lift)`, `compose`, `#[rejection(from)]`, `Fail`,
 
    ```toml
    [target.'cfg(creusot)'.dependencies]
-   creusot-std = "0.15.0"
+   creusot-std = "0.16.0"
 
    [lints.rust]
    unexpected_cfgs = { level = "warn", check-cfg = ['cfg(creusot)'] }
