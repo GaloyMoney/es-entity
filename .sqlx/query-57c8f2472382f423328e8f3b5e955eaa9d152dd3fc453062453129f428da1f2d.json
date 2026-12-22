@@ -1,6 +1,6 @@
 {
   "db_name": "PostgreSQL",
-  "query": "INSERT INTO orders (id, created_at) VALUES ($1, now())",
+  "query": "DELETE FROM av_roots_forgettable_payloads WHERE entity_id = $1",
   "describe": {
     "columns": [],
     "parameters": {
@@ -10,5 +10,5 @@
     },
     "nullable": []
   },
-  "hash": "cb5d95024ed0dd4c1552e8b82680e5c24559263eff14ab051c8e229c1511cc46"
+  "hash": "57c8f2472382f423328e8f3b5e955eaa9d152dd3fc453062453129f428da1f2d"
 }

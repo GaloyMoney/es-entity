@@ -104,6 +104,7 @@ CREATE TABLE order_item_events (
 -- Tables for subscription/billing period example
 CREATE TABLE subscriptions (
   id UUID PRIMARY KEY,
+  version INT NOT NULL,
   created_at TIMESTAMPTZ NOT NULL
 );
 

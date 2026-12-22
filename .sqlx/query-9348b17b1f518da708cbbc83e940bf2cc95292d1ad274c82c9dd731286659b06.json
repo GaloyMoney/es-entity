@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE av_children SET deleted = TRUE WHERE root_id = $1 AND deleted = FALSE",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "9348b17b1f518da708cbbc83e940bf2cc95292d1ad274c82c9dd731286659b06"
+}
