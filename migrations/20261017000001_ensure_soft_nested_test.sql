@@ -1,6 +1,7 @@
 -- Fixtures for `create_or_find_in_op` on a soft-delete repo with a nested child.
 CREATE TABLE ensure_soft_boxes (
   id UUID PRIMARY KEY,
+  version INT NOT NULL DEFAULT 1,
   label VARCHAR NOT NULL UNIQUE,
   deleted BOOL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL

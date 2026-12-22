@@ -4,6 +4,7 @@
 
 CREATE TABLE ncd_parents (
   id UUID PRIMARY KEY,
+  version INT NOT NULL DEFAULT 1,
   deleted BOOL NOT NULL DEFAULT FALSE,
   created_at TIMESTAMPTZ NOT NULL
 );
