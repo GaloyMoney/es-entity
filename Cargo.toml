@@ -15,7 +15,7 @@ inherits = "dev"
 [features]
 
 fail-on-warnings = ["es-entity-macros/fail-on-warnings"]
-tracing-context = ["dep:tracing", "dep:tracing-opentelemetry", "dep:opentelemetry", "dep:opentelemetry_sdk"]
+tracing-context = ["dep:tracing", "dep:tracing-opentelemetry", "dep:tracing-subscriber", "dep:opentelemetry", "dep:opentelemetry_sdk"]
 graphql = ["es-entity-macros/graphql", "dep:async-graphql", "dep:base64"]
 event-context = ["es-entity-macros/event-context", "event-context-enabled"]
 event-context-enabled = ["es-entity-macros/event-context-enabled"]
@@ -55,6 +55,7 @@ schemars = { workspace = true, optional = true }
 
 tracing = { workspace = true, optional = true }
 tracing-opentelemetry = { workspace = true, optional = true }
+tracing-subscriber = { workspace = true, optional = true, features = ["registry", "std"] }
 opentelemetry = { workspace = true, optional = true }
 opentelemetry_sdk = { workspace = true, optional = true }
 
@@ -72,7 +73,7 @@ anyhow = { workspace = true }
 trybuild = "1"
 async-trait = { workspace = true }
 futures = { workspace = true }
-tracing-subscriber = { workspace = true }
+tracing-subscriber = { workspace = true, features = ["default", "env-filter"] }
 opentelemetry_sdk = { workspace = true, features = ["testing"] }
 criterion = { version = "0.8", features = ["html_reports", "async_tokio"] }
 proptest = "1"
@@ -122,7 +123,7 @@ uuid = { version = "1.23", features = ["serde", "v7"] }
 imbl = { version = "7.0", features = ["serde"] }
 pin-project = "1.1"
 tracing = { version = "0.1.41", default-features = false }
-tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tracing-subscriber = { version = "0.3", default-features = false }
 tracing-opentelemetry = { version = "0.34.0", default-features = false }
 opentelemetry = { version = "0.33.0", default-features = false }
 opentelemetry_sdk = { version = "0.33.0", features = ["rt-tokio"] }
