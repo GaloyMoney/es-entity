@@ -23,15 +23,23 @@
 //!
 //! When there is no sampled span context the original query is passed through
 //! untouched and the executor adds no overhead.
+//!
+//! # Pool-acquire and statement timing
+//!
+//! An executor built from a [`&Pool`](crate::db::Pool) can record how long the
+//! statement waited for a connection separately from how long it ran (see
+//! [`crate::pool_timing`]). It is disabled by default.
 
 use async_stream::try_stream;
 use futures_core::stream::BoxStream;
 use futures_util::{TryStreamExt, future::BoxFuture};
-use sqlx::{AssertSqlSafe, Database, Describe, Error, Execute, Executor, SqlStr};
+use sqlx::{
+    AssertSqlSafe, Database, Describe, Error, Execute, Executor, SqlStr, pool::PoolConnection,
+};
 
-use std::borrow::Cow;
+use std::{borrow::Cow, time::Instant};
 
-use crate::{db, operation::AtomicOperation, sql_commenter};
+use crate::{db, operation::AtomicOperation, pool_timing::PoolTiming, sql_commenter};
 
 /// A struct that owns an [`sqlx::Executor`].
 ///
@@ -59,6 +67,7 @@ where
 {
     now: Option<chrono::DateTime<chrono::Utc>>,
     executor: E,
+    pool: Option<&'c db::Pool>,
     _phantom: std::marker::PhantomData<&'c ()>,
 }
 
@@ -70,8 +79,18 @@ where
         OneTimeExecutor {
             executor,
             now,
+            pool: None,
             _phantom: std::marker::PhantomData,
         }
+    }
+
+    fn timed_pool(&self) -> Option<TimedPool> {
+        let pool = self.pool?;
+        let timing = PoolTiming::claim()?;
+        Some(TimedPool {
+            pool: pool.clone(),
+            timing,
+        })
     }
 
     pub fn maybe_now(&self) -> Option<chrono::DateTime<chrono::Utc>> {
@@ -118,6 +137,66 @@ where
     }
 }
 
+impl<'c> OneTimeExecutor<'c, &'c db::Pool> {
+    fn from_pool(pool: &'c db::Pool) -> Self {
+        OneTimeExecutor {
+            executor: pool,
+            now: None,
+            pool: Some(pool),
+            _phantom: std::marker::PhantomData,
+        }
+    }
+}
+
+/// A pool whose next statement is timed (see [`crate::pool_timing`]).
+///
+/// Mirrors sqlx's `Executor` impl for `&Pool`, with the connection acquired
+/// explicitly so the wait for it is measured apart from the statement.
+struct TimedPool {
+    pool: db::Pool,
+    timing: PoolTiming,
+}
+
+impl TimedPool {
+    async fn acquire(&self) -> Result<PoolConnection<db::Db>, Error> {
+        let started = Instant::now();
+        let conn = self.pool.acquire().await;
+        self.timing.record_acquire(started.elapsed());
+        conn
+    }
+
+    fn fetch_many<'e, 'q: 'e, Q>(
+        self,
+        query: Q,
+    ) -> BoxStream<'e, Result<sqlx::Either<<db::Db as Database>::QueryResult, db::Row>, Error>>
+    where
+        Q: 'q + Execute<'q, db::Db>,
+    {
+        Box::pin(try_stream! {
+            let mut conn = self.acquire().await?;
+            let _exec = self.timing.time_exec();
+            let mut stream = conn.fetch_many(query);
+            while let Some(step) = stream.try_next().await? {
+                yield step;
+            }
+        })
+    }
+
+    fn fetch_optional<'e, 'q: 'e, Q>(
+        self,
+        query: Q,
+    ) -> BoxFuture<'e, Result<Option<db::Row>, Error>>
+    where
+        Q: 'q + Execute<'q, db::Db>,
+    {
+        Box::pin(async move {
+            let mut conn = self.acquire().await?;
+            let _exec = self.timing.time_exec();
+            conn.fetch_optional(query).await
+        })
+    }
+}
+
 /// Whether statements should currently be annotated, i.e. there is a sampled
 /// span context. When `false` the query is delegated untouched.
 ///
@@ -161,12 +240,19 @@ where
         'c: 'e,
         Q: 'q + Execute<'q, db::Db>,
     {
+        let timed = self.timed_pool();
         if !annotation_active() {
-            return self.executor.fetch_many(query);
+            return match timed {
+                Some(pool) => pool.fetch_many(query),
+                None => self.executor.fetch_many(query),
+            };
         }
         Box::pin(try_stream! {
             let q = rebuild_annotated(query)?;
-            let mut stream = self.executor.fetch_many(q);
+            let mut stream = match timed {
+                Some(pool) => pool.fetch_many(q),
+                None => self.executor.fetch_many(q),
+            };
             while let Some(step) = stream.try_next().await? {
                 yield step;
             }
@@ -181,12 +267,19 @@ where
         'c: 'e,
         Q: 'q + Execute<'q, db::Db>,
     {
+        let timed = self.timed_pool();
         if !annotation_active() {
-            return self.executor.fetch_optional(query);
+            return match timed {
+                Some(pool) => pool.fetch_optional(query),
+                None => self.executor.fetch_optional(query),
+            };
         }
         Box::pin(async move {
             let q = rebuild_annotated(query)?;
-            self.executor.fetch_optional(q).await
+            match timed {
+                Some(pool) => pool.fetch_optional(q).await,
+                None => self.executor.fetch_optional(q).await,
+            }
         })
     }
 
@@ -259,7 +352,7 @@ impl<'c> IntoOneTimeExecutorAt<'c> for &db::Pool {
     where
         Self: 'c,
     {
-        OneTimeExecutor::new(self, None)
+        OneTimeExecutor::from_pool(self)
     }
 }
 

@@ -38,6 +38,7 @@ pub mod nested;
 pub mod one_time_executor;
 pub mod operation;
 pub mod pagination;
+pub mod pool_timing;
 pub mod query;
 pub mod snapshot;
 pub mod sql_commenter;
