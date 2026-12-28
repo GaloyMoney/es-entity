@@ -1,3 +1,19 @@
+# [cala release v0.24.6](https://github.com/GaloyMoney/cala/releases/tag/0.24.6)
+
+
+
+### Bug Fixes
+
+- Refresh the fuzz lockfile to remove rsa 0.9.10 (#327)
+
+### Features
+
+- Time pool acquire apart from the statement (#328)
+
+### Miscellaneous Tasks
+
+- Update workspace and fuzz dependencies (#330)
+
 # [cala release v0.24.5](https://github.com/GaloyMoney/cala/releases/tag/0.24.5)
 
 
