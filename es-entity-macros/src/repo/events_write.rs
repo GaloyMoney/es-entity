@@ -256,7 +256,7 @@ impl<'a> EventsInsert<'a> {
                 args.push(quote! { offset as i32 });
             }
             args.push(quote! { &events_types });
-            args.push(quote! { &serialized_events });
+            args.push(quote! { serialized_events.as_slice() as &[es_entity::RawJson] });
             if self.event_ctx {
                 args.push(quote! { contexts.as_deref() as Option<&[es_entity::ContextData]> });
             }
@@ -467,7 +467,7 @@ impl SnapshotUpsert<'_> {
         quote! {
             let __snapshot = <#entity_ty as es_entity::HeadSnapshot>::capture(&*#entity);
             let __snapshot_json = __snapshot.as_ref().map(|s| {
-                es_entity::prelude::serde_json::to_value(s).expect("Failed to serialize snapshot")
+                es_entity::RawJson::to_json(s).expect("Failed to serialize snapshot")
             });
             let __snapshot_head = (#events.len_persisted() + #events.len_new()) as i32;
             let __snapshot_first = #events.entity_first_persisted_at();
@@ -519,7 +519,7 @@ impl SnapshotUpsert<'_> {
         quote! {
             let mut __snap_ids: Vec<&#id_type> = Vec::new();
             let mut __snap_seqs: Vec<i32> = Vec::new();
-            let mut __snap_jsons: Vec<es_entity::prelude::serde_json::Value> = Vec::new();
+            let mut __snap_jsons: Vec<es_entity::RawJson> = Vec::new();
             let mut __snap_firsts: Vec<Option<es_entity::prelude::chrono::DateTime<es_entity::prelude::chrono::Utc>>> = Vec::new();
         }
     }
@@ -537,7 +537,7 @@ impl SnapshotUpsert<'_> {
         quote! {
             if let Some(s) = #snapshot {
                 let __first = #events.entity_first_persisted_at();
-                let __json = es_entity::prelude::serde_json::to_value(&s).expect("Failed to serialize snapshot");
+                let __json = es_entity::RawJson::to_json(&s).expect("Failed to serialize snapshot");
                 __snap_ids.push(#id);
                 __snap_seqs.push((#events.len_persisted() + #events.len_new()) as i32);
                 __snap_firsts.push(__first);
@@ -625,7 +625,7 @@ mod tests {
                 "op . maybe_now ()",
                 "offset as i32",
                 "& events_types",
-                "& serialized_events"
+                "serialized_events . as_slice () as & [es_entity :: RawJson]"
             ]
         );
     }

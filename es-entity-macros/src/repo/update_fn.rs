@@ -154,7 +154,7 @@ impl ToTokens for UpdateFn<'_> {
                     let args = vec![
                         quote! { __snapshot_head },
                         quote! { <<#entity as es_entity::EsEntity>::Snapshot as es_entity::EsSnapshot>::FINGERPRINT },
-                        quote! { __snapshot_json },
+                        quote! { __snapshot_json as Option<es_entity::RawJson> },
                         quote! { __snapshot_first },
                     ];
                     (gather, format!(", {cte}"), args)
@@ -658,7 +658,7 @@ mod tests {
                         op.maybe_now(),
                         offset as i32,
                         &events_types,
-                        &serialized_events
+                        serialized_events.as_slice() as &[es_entity::RawJson]
                     )
                         .fetch_all(op.as_executor())
                         .await

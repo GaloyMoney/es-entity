@@ -84,7 +84,7 @@ impl ToTokens for PersistEventsFn<'_> {
                 let query = format!("WITH {cte} {}", events_insert.sql(&source, 2, 4));
                 let gather = quote! {
                     let __snapshot_json = snapshot.map(|s| {
-                        es_entity::prelude::serde_json::to_value(s).expect("Failed to serialize snapshot")
+                        es_entity::RawJson::to_json(s).expect("Failed to serialize snapshot")
                     });
                     let __snapshot_head = (events.len_persisted() + events.len_new()) as i32;
                     let __snapshot_first = events.entity_first_persisted_at();
@@ -92,7 +92,7 @@ impl ToTokens for PersistEventsFn<'_> {
                 let arg_adds = quote! {
                     __snapshot_head,
                     <<#entity as es_entity::EsEntity>::Snapshot as es_entity::EsSnapshot>::FINGERPRINT,
-                    __snapshot_json as Option<es_entity::prelude::serde_json::Value>,
+                    __snapshot_json as Option<es_entity::RawJson>,
                     __snapshot_first,
                 };
                 (
@@ -201,7 +201,7 @@ impl ToTokens for PersistEventsFn<'_> {
                         now,
                         offset as i32,
                         &events_types,
-                        &serialized_events,
+                        serialized_events.as_slice() as &[es_entity::RawJson],
                         #ctx_arg
                         #snap_arg_adds
                     ).fetch_all(op.as_executor()).await?;
@@ -265,7 +265,7 @@ mod tests {
                         now,
                         offset as i32,
                         &events_types,
-                        &serialized_events,
+                        serialized_events.as_slice() as &[es_entity::RawJson],
                         contexts.as_deref() as Option<&[es_entity::ContextData]>,
                     ).fetch_all(op.as_executor()).await?;
 
@@ -324,7 +324,7 @@ mod tests {
                         now,
                         offset as i32,
                         &events_types,
-                        &serialized_events,
+                        serialized_events.as_slice() as &[es_entity::RawJson],
                     ).fetch_all(op.as_executor()).await?;
 
                 let recorded_at = rows
