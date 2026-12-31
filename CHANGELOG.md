@@ -1,3 +1,11 @@
+# [cala release v0.25.0](https://github.com/GaloyMoney/cala/releases/tag/0.25.0)
+
+
+
+### Performance
+
+- [**breaking**] Eliminate intermediate serde_json::Value double-deserialization on event/snapshot hydration (#331)
+
 # [cala release v0.24.6](https://github.com/GaloyMoney/cala/releases/tag/0.24.6)
 
 
