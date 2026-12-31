@@ -19,7 +19,7 @@ pub type LastPersisted<'a, E> = std::slice::Iter<'a, PersistedEvent<E>>;
 pub struct GenericEvent<Id> {
     pub entity_id: Id,
     pub sequence: i32,
-    pub event: serde_json::Value,
+    pub event: crate::RawJson,
     pub context: Option<crate::ContextData>,
     pub recorded_at: DateTime<Utc>,
     pub forgettable_payload: Option<serde_json::Value>,
@@ -32,11 +32,11 @@ pub struct GenericEvent<Id> {
 pub struct SnapshotGenericEvent<Id> {
     pub entity_id: Id,
     pub sequence: i32,
-    pub event: Option<serde_json::Value>,
+    pub event: Option<crate::RawJson>,
     pub context: Option<crate::ContextData>,
     pub recorded_at: Option<DateTime<Utc>>,
     pub forgettable_payload: Option<serde_json::Value>,
-    pub snapshot: Option<serde_json::Value>,
+    pub snapshot: Option<crate::RawJson>,
     pub snapshot_sequence: Option<i32>,
     pub snapshot_recorded_at: Option<DateTime<Utc>>,
     pub snapshot_first_recorded_at: Option<DateTime<Utc>>,
@@ -48,11 +48,11 @@ pub struct SnapshotGenericEvent<Id> {
 pub struct HydrationRow<Id> {
     pub entity_id: Id,
     pub sequence: i32,
-    pub event: Option<serde_json::Value>,
+    pub event: Option<crate::RawJson>,
     pub context: Option<crate::ContextData>,
     pub recorded_at: Option<DateTime<Utc>>,
     pub forgettable_payload: Option<serde_json::Value>,
-    pub snapshot: Option<serde_json::Value>,
+    pub snapshot: Option<crate::RawJson>,
     pub snapshot_sequence: Option<i32>,
     pub snapshot_recorded_at: Option<DateTime<Utc>>,
     pub snapshot_first_recorded_at: Option<DateTime<Utc>>,
@@ -403,17 +403,23 @@ where
         if row.version.is_some() {
             self.aggregate_version = row.version;
         }
-        if let Some(mut snapshot_json) = row.snapshot
+        if let Some(snapshot_raw) = row.snapshot
             && S::IS_SNAPSHOT
         {
-            if let Some(payload) = row.snapshot_forgettable_payload {
-                crate::forgettable::inject_forgettable_payload(&mut snapshot_json, payload);
-            }
             let sequence = row
                 .snapshot_sequence
                 .expect("snapshot row missing snapshot_sequence");
-            let state: S = serde_json::from_value(snapshot_json)
-                .map_err(|source| EntityHydrationError::SnapshotDecode { sequence, source })?;
+            let state: S = match row.snapshot_forgettable_payload {
+                Some(payload) => {
+                    let mut snapshot_json = snapshot_raw.into_value().map_err(|source| {
+                        EntityHydrationError::SnapshotDecode { sequence, source }
+                    })?;
+                    crate::forgettable::inject_forgettable_payload(&mut snapshot_json, payload);
+                    serde_json::from_value(snapshot_json)
+                }
+                None => snapshot_raw.deserialize(),
+            }
+            .map_err(|source| EntityHydrationError::SnapshotDecode { sequence, source })?;
             self.base_sequence = sequence as usize;
             self.snapshot = Some(SnapshotRecord {
                 sequence: sequence as usize,
@@ -428,7 +434,7 @@ where
         }
 
         match row.event {
-            Some(mut event_json) => {
+            Some(event_raw) => {
                 if self.persisted_events.is_empty()
                     && self.snapshot.is_some()
                     && row.sequence as usize != self.base_sequence + 1
@@ -438,14 +444,19 @@ where
                         next_event_sequence: row.sequence,
                     });
                 }
-                if let Some(payload) = row.forgettable_payload {
-                    crate::forgettable::inject_forgettable_payload(&mut event_json, payload);
-                }
+                let event = match row.forgettable_payload {
+                    Some(payload) => {
+                        let mut event_json = event_raw.into_value()?;
+                        crate::forgettable::inject_forgettable_payload(&mut event_json, payload);
+                        serde_json::from_value(event_json)?
+                    }
+                    None => event_raw.deserialize()?,
+                };
                 self.persisted_events.push(PersistedEvent {
                     entity_id: row.entity_id,
                     recorded_at: row.recorded_at.expect("event row missing recorded_at"),
                     sequence: row.sequence as usize,
-                    event: serde_json::from_value(event_json)?,
+                    event,
                     context: row.context,
                 });
                 Ok(())
@@ -582,10 +593,10 @@ where
     }
 
     #[doc(hidden)]
-    pub fn serialize_new_events(&self) -> Vec<serde_json::Value> {
+    pub fn serialize_new_events(&self) -> Vec<crate::RawJson> {
         self.new_events
             .iter()
-            .map(|event| serde_json::to_value(&event.event).expect("Failed to serialize event"))
+            .map(|event| crate::RawJson::to_json(&event.event).expect("Failed to serialize event"))
             .collect()
     }
 
@@ -707,7 +718,7 @@ mod tests {
         GenericEvent {
             entity_id: id,
             sequence,
-            event: serde_json::to_value(DummyEntityEvent::Created(name.to_string()))
+            event: crate::RawJson::to_json(&DummyEntityEvent::Created(name.to_string()))
                 .expect("could not serialize"),
             context: None,
             recorded_at: chrono::Utc::now(),
@@ -822,7 +833,7 @@ mod tests {
         let generic_events = vec![GenericEvent {
             entity_id: Uuid::parse_str("00000000-0000-0000-0000-000000000001").unwrap(),
             sequence: 1,
-            event: serde_json::to_value(DummyEntityEvent::Created("dummy-name".to_owned()))
+            event: crate::RawJson::to_json(&DummyEntityEvent::Created("dummy-name".to_owned()))
                 .expect("Could not serialize"),
             context: None,
             recorded_at: chrono::Utc::now(),
@@ -840,7 +851,7 @@ mod tests {
             GenericEvent {
                 entity_id: Uuid::parse_str("00000000-0000-0000-0000-000000000002").unwrap(),
                 sequence: 1,
-                event: serde_json::to_value(DummyEntityEvent::Created("dummy-name".to_owned()))
+                event: crate::RawJson::to_json(&DummyEntityEvent::Created("dummy-name".to_owned()))
                     .expect("Could not serialize"),
                 context: None,
                 recorded_at: chrono::Utc::now(),
@@ -849,7 +860,7 @@ mod tests {
             GenericEvent {
                 entity_id: Uuid::parse_str("00000000-0000-0000-0000-000000000003").unwrap(),
                 sequence: 1,
-                event: serde_json::to_value(DummyEntityEvent::Created("other-name".to_owned()))
+                event: crate::RawJson::to_json(&DummyEntityEvent::Created("other-name".to_owned()))
                     .expect("Could not serialize"),
                 context: None,
                 recorded_at: chrono::Utc::now(),
@@ -938,7 +949,7 @@ mod tests {
         let generic_events = vec![GenericEvent {
             entity_id: Uuid::parse_str("00000000-0000-0000-0000-000000000004").unwrap(),
             sequence: 1,
-            event: serde_json::to_value(DummyEntityEvent::Created("dummy".to_owned()))
+            event: crate::RawJson::to_json(&DummyEntityEvent::Created("dummy".to_owned()))
                 .expect("Could not serialize"),
             context: None,
             recorded_at: chrono::Utc::now(),
@@ -992,7 +1003,7 @@ mod tests {
                 .map(|(i, v)| GenericEvent {
                     entity_id: Uuid::nil(),
                     sequence: i as i32,
-                    event: v,
+                    event: crate::RawJson::from(v),
                     context: None,
                     recorded_at: chrono::Utc::now(),
                     forgettable_payload: None,
@@ -1058,7 +1069,7 @@ mod tests {
                 .map(|(i, v)| GenericEvent {
                     entity_id: Uuid::nil(),
                     sequence: i as i32,
-                    event: v,
+                    event: crate::RawJson::from(v),
                     context: None,
                     recorded_at: chrono::Utc::now(),
                     forgettable_payload: None,

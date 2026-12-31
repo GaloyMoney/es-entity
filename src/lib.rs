@@ -40,6 +40,7 @@ pub mod operation;
 pub mod pagination;
 pub mod pool_timing;
 pub mod query;
+pub mod raw_json;
 pub mod snapshot;
 pub mod sql_commenter;
 #[cfg(feature = "testing")]
@@ -97,6 +98,8 @@ pub use operation::*;
 pub use pagination::*;
 #[doc(inline)]
 pub use query::*;
+#[doc(inline)]
+pub use raw_json::RawJson;
 #[doc(inline)]
 pub use snapshot::*;
 #[doc(inline)]

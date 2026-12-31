@@ -15,8 +15,10 @@ impl<'q> sqlx::Encode<'q, db::Db> for ContextData {
         &self,
         buf: &mut db::ArgumentBuffer,
     ) -> Result<sqlx::encode::IsNull, Box<dyn std::error::Error + Send + Sync + 'static>> {
-        let json_value = serde_json::to_value(&self.0)?;
-        <serde_json::Value as sqlx::Encode<db::Db>>::encode_by_ref(&json_value, buf)
+        <sqlx::types::Json<&ContextData> as sqlx::Encode<db::Db>>::encode_by_ref(
+            &sqlx::types::Json(self),
+            buf,
+        )
     }
 }
 
@@ -24,8 +26,8 @@ impl<'r> sqlx::Decode<'r, db::Db> for ContextData {
     fn decode(
         value: PgValueRef<'r>,
     ) -> Result<Self, Box<dyn std::error::Error + 'static + Send + Sync>> {
-        let json_value = <serde_json::Value as sqlx::Decode<db::Db>>::decode(value)?;
-        let res: ContextData = serde_json::from_value(json_value)?;
+        let sqlx::types::Json(res) =
+            <sqlx::types::Json<ContextData> as sqlx::Decode<db::Db>>::decode(value)?;
         Ok(res)
     }
 }

@@ -841,7 +841,7 @@ mod tests {
                     let events_types = events.new_event_types();
                     let serialized_events = events.serialize_new_events();
                     __query_args.add(&events_types).map_err(sqlx::Error::Encode)?;
-                    __query_args.add(&serialized_events).map_err(sqlx::Error::Encode)?;
+                    __query_args.add(serialized_events.as_slice() as &[es_entity::RawJson]).map_err(sqlx::Error::Encode)?;
 
                     let rows = sqlx::query_with(
                         "WITH new_row AS (INSERT INTO entities (id, created_at) VALUES ($1, COALESCE($2, NOW())) RETURNING id) INSERT INTO entity_events (id, recorded_at, sequence, event_type, event) SELECT new_row.id, COALESCE($2, NOW()), ROW_NUMBER() OVER (), unnested.event_type, unnested.event FROM new_row CROSS JOIN UNNEST($3::TEXT[], $4::JSONB[]) AS unnested(event_type, event) RETURNING recorded_at",
@@ -1037,7 +1037,7 @@ mod tests {
                     let events_types = events.new_event_types();
                     let serialized_events = events.serialize_new_events();
                     __query_args.add(&events_types).map_err(sqlx::Error::Encode)?;
-                    __query_args.add(&serialized_events).map_err(sqlx::Error::Encode)?;
+                    __query_args.add(serialized_events.as_slice() as &[es_entity::RawJson]).map_err(sqlx::Error::Encode)?;
 
                     let rows = sqlx::query_with(
                         "WITH new_row AS (INSERT INTO entities (id, name, created_at) VALUES ($1, $2, COALESCE($3, NOW())) RETURNING id) INSERT INTO entity_events (id, recorded_at, sequence, event_type, event) SELECT new_row.id, COALESCE($3, NOW()), ROW_NUMBER() OVER (), unnested.event_type, unnested.event FROM new_row CROSS JOIN UNNEST($4::TEXT[], $5::JSONB[]) AS unnested(event_type, event) RETURNING recorded_at",
